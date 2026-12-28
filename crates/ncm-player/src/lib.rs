@@ -4,6 +4,7 @@
 //! 状态变化通过 [`PlayerEvent`] 通道推出，进度也可以随时用 [`Player::position_ms`] 读取。
 
 mod output;
+mod resample;
 mod source;
 
 use std::path::PathBuf;
@@ -22,6 +23,7 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use output::{Output, Shared};
+use resample::AudioConverter;
 pub use source::DownloadHandle;
 use source::StreamingSource;
 
@@ -236,11 +238,15 @@ struct Engine {
     shared: Arc<Shared>,
     status: Arc<Status>,
     output: Option<Output>,
+    converter: Option<AudioConverter>,
     track: Option<Track>,
     state: PlaybackState,
-    /// 当前解码块中尚未写入输出的样本
+    /// 当前解码块原始交错样本
+    decoded_buf: Vec<f32>,
+    /// 转换（重采样/声道）后尚未写入输出的样本
     pending: Vec<f32>,
     pending_off: usize,
+    flushed_eof: bool,
     last_tick: Instant,
 }
 
@@ -258,10 +264,13 @@ impl Engine {
             shared,
             status,
             output: None,
+            converter: None,
             track: None,
             state: PlaybackState::Stopped,
+            decoded_buf: Vec::new(),
             pending: Vec::new(),
             pending_off: 0,
+            flushed_eof: false,
             last_tick: Instant::now(),
         }
     }
@@ -342,9 +351,10 @@ impl Engine {
                         if start_ms > 0 {
                             self.seek(start_ms);
                         }
+                        self.flushed_eof = false;
                         // 至少解出一帧再宣布播放，损坏或空文件不计入收听历史。
-                        match next_samples(self.track.as_mut().unwrap(), &mut self.pending) {
-                            Ok(true) => self.pending_off = 0,
+                        match self.fill_next_samples() {
+                            Ok(true) => {}
                             Ok(false) => return self.fail("没有可播放的音频帧".into()),
                             Err(e) => return self.fail(e),
                         }
@@ -394,7 +404,7 @@ impl Engine {
         let reuse = self
             .output
             .as_ref()
-            .is_some_and(|o| o.sample_rate == rate && o.channels == channels);
+            .is_some_and(|o| o.requested_rate == rate && o.requested_channels == channels);
         if !reuse {
             self.output = None;
             // 音频后端内部 panic（如安卓上缺 JNI 上下文）不能带走整个引擎线程，转成普通错误
@@ -405,7 +415,15 @@ impl Engine {
             .unwrap_or_else(|_| Err(Error::Output("audio backend panicked".into())));
             self.output = Some(opened?);
         }
-        self.status.rate.store(rate, Ordering::Relaxed);
+        let out = self.output.as_ref().expect("output opened");
+        self.converter = Some(AudioConverter::new(
+            rate,
+            channels,
+            out.sample_rate,
+            out.channels,
+        ));
+        // 进度计算必须按设备实际输出采样率（played_frames 以输出流帧率为准）
+        self.status.rate.store(out.sample_rate, Ordering::Relaxed);
         self.shared.played_frames.store(0, Ordering::Relaxed);
         Ok(())
     }
@@ -414,6 +432,10 @@ impl Engine {
     fn flush_output(&mut self) {
         self.pending.clear();
         self.pending_off = 0;
+        self.flushed_eof = false;
+        if let Some(conv) = self.converter.as_mut() {
+            conv.reset();
+        }
         let req = self.shared.flush_req.fetch_add(1, Ordering::AcqRel) + 1;
         if self.output.is_some() && !self.shared.paused.load(Ordering::Relaxed) {
             let t0 = Instant::now();
@@ -424,6 +446,40 @@ impl Engine {
             }
         }
         self.shared.played_frames.store(0, Ordering::Relaxed);
+    }
+
+    /// 解码并转换下一段输出样本到 `self.pending`；遇到重采样起播需多帧时循环补齐。
+    fn fill_next_samples(&mut self) -> Result<bool, String> {
+        loop {
+            let Some(t) = self.track.as_mut() else {
+                return Ok(false);
+            };
+            if !next_samples(t, &mut self.decoded_buf)? {
+                t.eof = true;
+                if !self.flushed_eof {
+                    self.flushed_eof = true;
+                    self.pending.clear();
+                    if let Some(conv) = self.converter.as_mut() {
+                        conv.flush(&mut self.pending);
+                    }
+                    self.pending_off = 0;
+                    if !self.pending.is_empty() {
+                        return Ok(true);
+                    }
+                }
+                return Ok(false);
+            }
+            if let Some(conv) = self.converter.as_mut() {
+                conv.process(&self.decoded_buf, &mut self.pending);
+            } else {
+                self.pending.clear();
+                self.pending.extend_from_slice(&self.decoded_buf);
+            }
+            self.pending_off = 0;
+            if !self.pending.is_empty() {
+                return Ok(true);
+            }
+        }
     }
 
     fn seek(&mut self, ms: u64) {
@@ -500,9 +556,13 @@ impl Engine {
             }
             return;
         }
-        match next_samples(t, &mut self.pending) {
-            Ok(true) => self.pending_off = 0,
-            Ok(false) => t.eof = true,
+        match self.fill_next_samples() {
+            Ok(true) => {}
+            Ok(false) => {
+                if let Some(t) = self.track.as_mut() {
+                    t.eof = true;
+                }
+            }
             Err(e) => self.fail(e),
         }
     }

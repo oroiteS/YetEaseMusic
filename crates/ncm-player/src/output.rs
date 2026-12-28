@@ -1,6 +1,7 @@
 //! cpal 输出：解码线程写环形缓冲，音频回调读出并施加音量。
 //!
-//! 按音源的采样率与声道开流；PipeWire / WASAPI / AAudio 都会在系统侧做重采样。
+//! 优先按音源原生采样率与声道开流；当设备不支持（如 macOS CoreAudio 锁定 44.1 kHz
+//! 而播放 48 / 96 kHz 曲目）时自动回退到设备支持的格式，由引擎侧流式重采样。
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -32,6 +33,10 @@ impl Shared {
 }
 
 pub struct Output {
+    /// 音源请求的原生格式，用于判断切歌时能否复用现有流
+    pub requested_rate: u32,
+    pub requested_channels: u16,
+    /// 设备实际打开的格式
     pub sample_rate: u32,
     pub channels: u16,
     producer: Producer<f32>,
@@ -39,18 +44,66 @@ pub struct Output {
 }
 
 impl Output {
-    pub fn open(sample_rate: u32, channels: u16, shared: Arc<Shared>) -> Result<Self, Error> {
+    pub fn open(
+        requested_rate: u32,
+        requested_channels: u16,
+        shared: Arc<Shared>,
+    ) -> Result<Self, Error> {
         let host = cpal::default_host();
         let device = host
             .default_output_device()
             .ok_or_else(|| Error::Output("no output device".into()))?;
+        let candidates = candidate_configs(&device, requested_rate, requested_channels);
+        let mut last_err = None;
+        for (sample_rate, channels) in candidates {
+            match Self::try_open(
+                &device,
+                requested_rate,
+                requested_channels,
+                sample_rate,
+                channels,
+                shared.clone(),
+            ) {
+                Ok(out) => {
+                    if sample_rate != requested_rate || channels != requested_channels {
+                        tracing::info!(
+                            requested_rate,
+                            requested_channels,
+                            sample_rate,
+                            channels,
+                            "audio output negotiated fallback config"
+                        );
+                    }
+                    return Ok(out);
+                }
+                Err(e) => {
+                    tracing::debug!(
+                        sample_rate,
+                        channels,
+                        "audio output config rejected: {e}"
+                    );
+                    last_err = Some(e);
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| Error::Output("no supported output config".into())))
+    }
+
+    fn try_open(
+        device: &cpal::Device,
+        requested_rate: u32,
+        requested_channels: u16,
+        sample_rate: u32,
+        channels: u16,
+        shared: Arc<Shared>,
+    ) -> Result<Self, Error> {
         let config = cpal::StreamConfig {
             channels,
             sample_rate,
             buffer_size: cpal::BufferSize::Default,
         };
         // 约 0.5 秒缓冲：足够抗抖动，暂停/跳转的延迟也可接受
-        let cap = (sample_rate as usize / 2) * channels as usize;
+        let cap = (sample_rate as usize / 2).max(1024) * channels as usize;
         let (producer, mut consumer) = RingBuffer::<f32>::new(cap);
         let ch = channels as u64;
         let s = shared.clone();
@@ -90,6 +143,8 @@ impl Output {
             .map_err(|e| Error::Output(e.to_string()))?;
         stream.play().map_err(|e| Error::Output(e.to_string()))?;
         Ok(Self {
+            requested_rate,
+            requested_channels,
             sample_rate,
             channels,
             producer,
@@ -119,4 +174,44 @@ impl Output {
     pub fn queued(&self) -> usize {
         self.producer.buffer().capacity() - self.producer.slots()
     }
+}
+
+/// 生成按优先级排序的候选 (sample_rate, channels)：
+/// 1. 音源原生配置（支持时零重采样）
+/// 2. 设备支持范围中同声道且采样率最接近的配置
+/// 3. 设备当前默认输出配置（macOS CoreAudio 始终接受）
+fn candidate_configs(
+    device: &cpal::Device,
+    requested_rate: u32,
+    requested_channels: u16,
+) -> Vec<(u32, u16)> {
+    let mut out = vec![(requested_rate, requested_channels)];
+    let mut push_unique = |pair: (u32, u16)| {
+        if pair.0 > 0 && pair.1 > 0 && !out.contains(&pair) {
+            out.push(pair);
+        }
+    };
+    if let Ok(ranges) = device.supported_output_configs() {
+        let mut best: Option<(u32, u32)> = None; // (distance, rate)
+        for r in ranges {
+            if r.channels() != requested_channels {
+                continue;
+            }
+            let min = r.min_sample_rate();
+            let max = r.max_sample_rate();
+            let clamped = requested_rate.clamp(min, max);
+            let dist = clamped.abs_diff(requested_rate);
+            if best.is_none_or(|(d, _)| dist < d) {
+                best = Some((dist, clamped));
+            }
+        }
+        if let Some((_, rate)) = best {
+            push_unique((rate, requested_channels));
+        }
+    }
+    if let Ok(def) = device.default_output_config() {
+        let cfg = def.config();
+        push_unique((cfg.sample_rate, cfg.channels));
+    }
+    out
 }
