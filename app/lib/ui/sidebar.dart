@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show Int64List;
 
@@ -45,27 +47,31 @@ class _SidebarState extends State<Sidebar> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           DragArea(
-            child: SizedBox(
-              height: Tokens.topBarHeight + 8,
-              child: Row(
-                children: [
-                  const SizedBox(width: 24),
-                  const AppLogo(size: 28),
-                  const SizedBox(width: 10),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        kAppName,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.textPrimary),
+            child: Padding(
+              // macOS 左上角原生红黄绿三键占顶部 ~28px，将图标与标题整体下移留出充足呼吸空间
+              padding: EdgeInsets.only(top: Platform.isMacOS ? 26 : 0),
+              child: SizedBox(
+                height: Tokens.topBarHeight + (Platform.isMacOS ? 4 : 8),
+                child: Row(
+                  children: [
+                    const SizedBox(width: 24),
+                    const AppLogo(size: 28),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          kAppName,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.textPrimary),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                ],
+                    const SizedBox(width: 10),
+                  ],
+                ),
               ),
             ),
           ),
@@ -79,7 +85,7 @@ class _SidebarState extends State<Sidebar> {
                 final subs = lists.where((l) => l.subscribed).toList();
                 final loggedIn = app.account.value != null;
                 return ListView(
-                  padding: const EdgeInsets.fromLTRB(24, 18, 16, 0),
+                  padding: EdgeInsets.fromLTRB(24, Platform.isMacOS ? 10 : 18, 16, 0),
                   children: [
                     NavItem(
                       icon: Icons.library_music_rounded,

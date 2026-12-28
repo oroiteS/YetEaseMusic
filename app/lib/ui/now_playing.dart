@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -37,7 +38,8 @@ class NowPlaying extends StatelessWidget {
                   height: 72,
                   child: Row(
                     children: [
-                      const SizedBox(width: 24),
+                      // macOS 全屏播放页左上角让开原生红黄绿三键
+                      SizedBox(width: Platform.isMacOS ? 84 : 24),
                       IconBtn(
                         Icons.keyboard_arrow_down_rounded,
                         size: 30,
@@ -46,7 +48,7 @@ class NowPlaying extends StatelessWidget {
                         onTap: () => app.nowPlayingOpen.value = false,
                       ),
                       const Spacer(),
-                      if (isDesktop) const WindowButtons(color: Colors.white70),
+                      if (isDesktop && !Platform.isMacOS) const WindowButtons(color: Colors.white70),
                       const SizedBox(width: 16),
                     ],
                   ),

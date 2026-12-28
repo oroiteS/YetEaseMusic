@@ -343,7 +343,8 @@ class _TopBarState extends State<TopBar> {
         height: Tokens.topBarHeight + 8,
         child: Row(
           children: [
-            const SizedBox(width: 20),
+            // macOS 紧凑模式下侧栏收起，顶栏左侧需要避开原生红黄绿三键
+            SizedBox(width: Platform.isMacOS && widget.onMenu != null ? 80 : 20),
             if (widget.onMenu != null) ...[IconBtn(Icons.menu_rounded, onTap: widget.onMenu), const SizedBox(width: 8)],
             ValueListenableBuilder(
               valueListenable: Nav.canPop,
@@ -429,7 +430,7 @@ class _TopBarState extends State<TopBar> {
             ),
             const SizedBox(width: 12),
             IconBtn(Icons.settings_outlined, tooltip: '设置', onTap: () => Nav.root('settings', const SettingsPage())),
-            if (isDesktop) ...[
+            if (isDesktop && !Platform.isMacOS) ...[
               Container(width: 1, height: 18, margin: const EdgeInsets.symmetric(horizontal: 10), color: p.divider),
               const WindowButtons(),
             ],
