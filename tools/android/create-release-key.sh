@@ -9,7 +9,7 @@
 # 用法：tools/android/create-release-key.sh [输出目录，默认 ~/.yetease-release-key]
 # 依赖：keytool（JDK 自带）、gh（已登录且对仓库有管理权限）
 set -euo pipefail
-REPO=Gloridust/YetEaseMusic
+REPO=oroiteS/YetEaseMusic
 OUT="${1:-$HOME/.yetease-release-key}"
 KS="$OUT/yetease-release.jks"
 
@@ -28,12 +28,12 @@ keytool -genkeypair -v -keystore "$KS" -storetype PKCS12 -alias yetease \
   -dname "CN=YetEase Music, O=YetEase, C=CN"
 chmod 600 "$KS"
 
-base64 -w0 "$KS" | gh secret set ANDROID_KEYSTORE_BASE64 -R "$REPO"
+base64 < "$KS" | tr -d '\n' | gh secret set ANDROID_KEYSTORE_BASE64 -R "$REPO"
 printf %s "$PASS" | gh secret set ANDROID_KEYSTORE_PASSWORD -R "$REPO"
 
 echo
-echo "已生成 $KS，并写入仓库 Secret：ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD"
+echo "已生成 ${KS}，并写入仓库 Secret：ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD"
 echo "证书指纹（SHA-256）："
 keytool -list -v -keystore "$KS" -storepass "$PASS" | grep -m1 "SHA256"
 echo
-echo "请立刻把 $KS 和密码离线备份。"
+echo "请立刻把 ${KS} 和密码离线备份。"

@@ -220,6 +220,25 @@ class AppState {
     await pb.playSongs(ids: Int64List.fromList(songs.map((s) => s.id).toList()), index: index);
   }
 
+  /// 负下标让核心按播放历史选择首曲，并切换到随机模式。
+  Future<void> playShuffled(List<SongItem> songs) async {
+    if (songs.isEmpty) return;
+    mode.value = PlayOrder.shuffle;
+    try {
+      await playSongs(songs, -1);
+    } catch (_) {
+      await _syncSnapshot();
+      rethrow;
+    }
+  }
+
+  /// 播客按节目顺序播放，不改变音乐播放模式。
+  Future<void> playOrdered(List<SongItem> songs) => playSongs(songs, -2);
+
+  /// 播放整张列表时沿用当前播放模式。
+  Future<void> playAll(List<SongItem> songs) =>
+      mode.value == PlayOrder.shuffle ? playShuffled(songs) : playSongs(songs, 0);
+
   Future<void> toggleLike(SongItem s) async {
     if (account.value == null) {
       notify('登录后才能收藏歌曲');

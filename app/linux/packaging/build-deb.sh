@@ -44,7 +44,7 @@ Installed-Size: $SIZE_KB
 Depends: libc6 (>= 2.34), libgtk-3-0t64 | libgtk-3-0, libasound2t64 | libasound2, ca-certificates
 Section: sound
 Priority: optional
-Homepage: https://github.com/Gloridust/YetEaseMusic
+Homepage: https://github.com/oroiteS/YetEaseMusic
 Description: Fast, clean third-party client for NetEase Cloud Music
  YetEase Music (网易云音乐Yet) is an unofficial NetEase Cloud Music client
  with a Rust core and a Flutter UI. It talks to the official API directly,

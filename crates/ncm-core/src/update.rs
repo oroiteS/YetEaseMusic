@@ -19,7 +19,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::{Error, Result, http_client};
 
-const REPO: &str = "Gloridust/YetEaseMusic";
+const REPO: &str = "oroiteS/YetEaseMusic";
 
 pub fn releases_page() -> String {
     format!("https://github.com/{REPO}/releases")
@@ -212,6 +212,15 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
         (Some(a), Some(b)) => a > b,
         _ => false,
     }
+}
+
+/// 从当前平台可用的最新版本起展示发布记录，完全没有匹配包时保留手动更新入口。
+pub fn platform_releases<'a>(kind: &InstallKind, releases: &'a [Release]) -> &'a [Release] {
+    let start = releases
+        .iter()
+        .position(|r| pick_asset(kind, r).is_some())
+        .unwrap_or(0);
+    &releases[start..]
 }
 
 /// 按安装方式挑对应的安装包
@@ -534,6 +543,28 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    /// 较新的 Android 单平台版本不能遮住此前的 macOS 安装包。
+    #[test]
+    fn selects_latest_platform_release_and_older_notes() {
+        let releases = [
+            release("0.2.17", &["yetease-music-0.2.17-android-universal.apk"]),
+            release("0.2.16", &["yetease-music-0.2.16-macos-universal.dmg"]),
+            release("0.2.15", &[]),
+        ];
+        let mac = platform_releases(&InstallKind::MacOs, &releases);
+        assert_eq!(mac.len(), 2);
+        assert_eq!(mac[0].version, "0.2.16");
+        for kind in [
+            InstallKind::Android,
+            InstallKind::Flatpak,
+            InstallKind::Dev,
+            InstallKind::WindowsSetup,
+        ] {
+            assert_eq!(platform_releases(&kind, &releases)[0].version, "0.2.17");
+        }
+        assert!(platform_releases(&InstallKind::MacOs, &[]).is_empty());
     }
 
     #[test]

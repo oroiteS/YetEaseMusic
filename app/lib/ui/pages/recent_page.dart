@@ -45,7 +45,7 @@ class _RecentPageState extends State<RecentPage> with AccountAware {
                     label: '播放全部',
                     icon: Icons.play_arrow_rounded,
                     primary: true,
-                    onTap: songs.isEmpty ? null : () => AppState.I.playSongs(songs, 0),
+                    onTap: songs.isEmpty ? null : () => AppState.I.playAll(songs),
                   ),
                 ],
               ),

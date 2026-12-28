@@ -185,7 +185,7 @@ class _RadioPageState extends State<RadioPage> {
                               label: '播放全部',
                               icon: Icons.play_arrow_rounded,
                               primary: true,
-                              onTap: programs.isEmpty ? null : () => AppState.I.playSongs(programs, 0),
+                              onTap: programs.isEmpty ? null : () => AppState.I.playOrdered(programs),
                             ),
                           ],
                         ),

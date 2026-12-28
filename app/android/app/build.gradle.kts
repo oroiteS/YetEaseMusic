@@ -31,10 +31,7 @@ android {
         // 音频输出走 AAudio，需要 Android 8.0（API 26）
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
+        // 通用包与分架构包统一使用 Flutter 构建号，见 gradle.properties。
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }

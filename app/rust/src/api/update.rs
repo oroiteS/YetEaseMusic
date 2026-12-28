@@ -75,8 +75,13 @@ fn method_for(kind: &InstallKind) -> UpdateMethod {
 pub async fn check_update() -> anyhow::Result<UpdateInfo> {
     let releases = run(async { Ok(update::fetch_releases().await?) }).await?;
     // 开发用：YETEASE_PRETEND_VERSION=0.2.5 假装是旧版本，用来调试更新流程
-    let current = std::env::var("YETEASE_PRETEND_VERSION")
-        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
+    let current = std::env::var("YETEASE_PRETEND_VERSION").unwrap_or_else(|_| {
+        option_env!("YETEASE_VERSION")
+            .unwrap_or(env!("CARGO_PKG_VERSION"))
+            .to_owned()
+    });
+    let kind = update::install_kind();
+    let releases = update::platform_releases(&kind, &releases);
     let latest = releases
         .first()
         .cloned()
@@ -96,7 +101,6 @@ pub async fn check_update() -> anyhow::Result<UpdateInfo> {
     } else {
         vec![note(&latest)]
     };
-    let kind = update::install_kind();
     let asset = update::pick_asset(&kind, &latest);
     // 有安装方式但这个版本缺对应的安装包时，退回手动下载
     let method = match (method_for(&kind), asset) {

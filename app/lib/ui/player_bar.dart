@@ -59,7 +59,7 @@ class PlayerBar extends StatelessWidget {
                           ValueListenableBuilder(
                             valueListenable: app.mode,
                             builder: (context, m, _) =>
-                                IconBtn(_modeIcon(m), tooltip: _modeLabel(m), color: fg2, onTap: app.cycleMode),
+                                IconBtn(playModeIcon(m), tooltip: playModeLabel(m), color: fg2, onTap: app.cycleMode),
                           ),
                           const SizedBox(width: 12),
                         ],
@@ -524,14 +524,16 @@ class _VolumeButton extends StatelessWidget {
   }
 }
 
-IconData _modeIcon(PlayOrder m) => switch (m) {
+/// 播放栏与队列面板共用的模式图标。
+IconData playModeIcon(PlayOrder m) => switch (m) {
   PlayOrder.sequential => Icons.trending_flat_rounded,
   PlayOrder.repeatAll => Icons.repeat_rounded,
   PlayOrder.repeatOne => Icons.repeat_one_rounded,
   PlayOrder.shuffle => Icons.shuffle_rounded,
 };
 
-String _modeLabel(PlayOrder m) => switch (m) {
+/// 播放栏与队列面板共用的模式名称。
+String playModeLabel(PlayOrder m) => switch (m) {
   PlayOrder.sequential => '顺序播放',
   PlayOrder.repeatAll => '列表循环',
   PlayOrder.repeatOne => '单曲循环',

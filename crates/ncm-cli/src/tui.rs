@@ -162,7 +162,7 @@ impl App {
             Section::Daily => {
                 self.content = Content::Loading("加载每日推荐…".into());
                 self.spawn(async move {
-                    match c.api().daily_songs().await {
+                    match c.daily_songs_reranked().await {
                         Ok(songs) => Loaded::Content(Content::Songs {
                             title: "每日推荐".into(),
                             songs,

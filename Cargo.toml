@@ -5,7 +5,7 @@ members = ["crates/ncm-api", "crates/ncm-core", "crates/ncm-player", "crates/ncm
 [workspace.package]
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/Gloridust/YetEaseMusic"
+repository = "https://github.com/oroiteS/YetEaseMusic"
 
 [profile.release]
 lto = "thin"

@@ -72,8 +72,15 @@ pub enum PlayerEvent {
     Error(String),
 }
 
+/// 由引擎在发出事件时标记所属加载请求，切歌后仍能识别旧事件。
+pub struct TaggedEvent {
+    pub generation: u64,
+    pub event: PlayerEvent,
+}
+
 enum Cmd {
     Load {
+        generation: u64,
         source: Source,
         autoplay: bool,
         start_ms: u64,
@@ -101,7 +108,7 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new() -> (Self, Receiver<PlayerEvent>) {
+    pub fn new() -> (Self, Receiver<TaggedEvent>) {
         let (tx, rx) = unbounded();
         let (ev_tx, ev_rx) = unbounded();
         let shared = Shared::new(1.0);
@@ -114,13 +121,14 @@ impl Player {
         (Self { tx, shared, status }, ev_rx)
     }
 
-    pub fn load(&self, source: Source, autoplay: bool) {
-        self.load_at(source, autoplay, 0);
+    pub fn load(&self, source: Source, autoplay: bool, generation: u64) {
+        self.load_at(source, autoplay, 0, generation);
     }
 
     /// 从 `start_ms` 开始播放（恢复上次进度用）
-    pub fn load_at(&self, source: Source, autoplay: bool, start_ms: u64) {
+    pub fn load_at(&self, source: Source, autoplay: bool, start_ms: u64, generation: u64) {
         let _ = self.tx.send(Cmd::Load {
+            generation,
             source,
             autoplay,
             start_ms,
@@ -222,8 +230,9 @@ struct Track {
 }
 
 struct Engine {
+    generation: u64,
     rx: Receiver<Cmd>,
-    ev: Sender<PlayerEvent>,
+    ev: Sender<TaggedEvent>,
     shared: Arc<Shared>,
     status: Arc<Status>,
     output: Option<Output>,
@@ -238,11 +247,12 @@ struct Engine {
 impl Engine {
     fn new(
         rx: Receiver<Cmd>,
-        ev: Sender<PlayerEvent>,
+        ev: Sender<TaggedEvent>,
         shared: Arc<Shared>,
         status: Arc<Status>,
     ) -> Self {
         Self {
+            generation: 0,
             rx,
             ev,
             shared,
@@ -257,7 +267,10 @@ impl Engine {
     }
 
     fn emit(&self, e: PlayerEvent) {
-        let _ = self.ev.send(e);
+        let _ = self.ev.send(TaggedEvent {
+            generation: self.generation,
+            event: e,
+        });
     }
 
     fn set_state(&mut self, s: PlaybackState) {
@@ -300,10 +313,12 @@ impl Engine {
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Load {
+                generation,
                 source,
                 autoplay,
                 start_ms,
             } => {
+                self.generation = generation;
                 self.track = None;
                 self.flush_output();
                 self.set_state(PlaybackState::Loading);
@@ -326,6 +341,12 @@ impl Engine {
                         });
                         if start_ms > 0 {
                             self.seek(start_ms);
+                        }
+                        // 至少解出一帧再宣布播放，损坏或空文件不计入收听历史。
+                        match next_samples(self.track.as_mut().unwrap(), &mut self.pending) {
+                            Ok(true) => self.pending_off = 0,
+                            Ok(false) => return self.fail("没有可播放的音频帧".into()),
+                            Err(e) => return self.fail(e),
                         }
                         self.set_state(if autoplay {
                             PlaybackState::Playing
@@ -618,4 +639,24 @@ pub(crate) fn android_tls() -> rustls::ClientConfig {
     .with_no_client_auth();
     cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     cfg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 加载失败的事件保留请求代次，不产生 Playing。
+    #[test]
+    fn failed_load_never_reports_playing() {
+        let (p, events) = Player::new();
+        p.load(Source::File(PathBuf::new()), true, 41);
+        loop {
+            let tagged = events.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(tagged.generation, 41);
+            assert_ne!(tagged.event, PlayerEvent::State(PlaybackState::Playing));
+            if matches!(tagged.event, PlayerEvent::Error(_)) {
+                break;
+            }
+        }
+    }
 }

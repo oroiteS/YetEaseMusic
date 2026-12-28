@@ -100,7 +100,7 @@ pub fn snapshot() -> anyhow::Result<PlayerSnapshot> {
     })
 }
 
-/// 用一组歌（之前列表接口返回过的 id）替换队列并从 `index` 开始播放
+/// 用一组歌（之前列表接口返回过的 id）替换队列，-1 随机播放，-2 按列表顺序播放
 pub async fn play_songs(ids: Vec<i64>, index: i32) -> anyhow::Result<()> {
     run(async move {
         let c = core()?;
@@ -110,7 +110,13 @@ pub async fn play_songs(ids: Vec<i64>, index: i32) -> anyhow::Result<()> {
             remember(&c.api().song_detail(&missing).await?);
         }
         let (songs, _) = lookup(&ids);
-        c.play_list(songs, index.max(0) as usize).await;
+        if index == -2 {
+            c.play_list_ordered(songs).await;
+        } else if index < 0 {
+            c.play_list_shuffled(songs).await;
+        } else {
+            c.play_list(songs, index as usize).await;
+        }
         Ok(())
     })
     .await
@@ -314,5 +320,7 @@ pub fn log_dir() -> anyhow::Result<String> {
 
 #[frb(sync)]
 pub fn app_version() -> String {
-    env!("CARGO_PKG_VERSION").to_owned()
+    option_env!("YETEASE_VERSION")
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+        .to_owned()
 }

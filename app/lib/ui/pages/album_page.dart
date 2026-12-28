@@ -102,7 +102,7 @@ class _AlbumPageState extends State<AlbumPage> {
                                   label: '播放全部',
                                   icon: Icons.play_arrow_rounded,
                                   primary: true,
-                                  onTap: d.songs.isEmpty ? null : () => AppState.I.playSongs(d.songs, 0),
+                                  onTap: d.songs.isEmpty ? null : () => AppState.I.playAll(d.songs),
                                 ),
                                 const SizedBox(width: 10),
                                 PillButton(
@@ -250,7 +250,7 @@ class _ArtistPageState extends State<ArtistPage> {
                                     label: '播放热门歌曲',
                                     icon: Icons.play_arrow_rounded,
                                     primary: true,
-                                    onTap: d.hotSongs.isEmpty ? null : () => AppState.I.playSongs(d.hotSongs, 0),
+                                    onTap: d.hotSongs.isEmpty ? null : () => AppState.I.playAll(d.hotSongs),
                                   ),
                                   const SizedBox(width: 10),
                                   SubscribeButton(

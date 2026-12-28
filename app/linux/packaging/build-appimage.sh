@@ -40,7 +40,7 @@ install -Dm644 "$HERE/icons/scalable.svg" "$APPDIR/usr/share/icons/hicolor/scala
 mkdir -p "$OUT"
 # metainfo 里的截图要联网校验，打包时跳过（Flathub 构建时会校验）
 ARCH=x86_64 "$TOOL" --no-appstream \
-  -u "gh-releases-zsync|Gloridust|YetEaseMusic|latest|yetease-music-*-x86_64.AppImage.zsync" \
+  -u "gh-releases-zsync|oroiteS|YetEaseMusic|latest|yetease-music-*-x86_64.AppImage.zsync" \
   "$APPDIR" "$OUT/$NAME"
 # appimagetool 把 .zsync 写在当前目录
 if [ -f "$NAME.zsync" ]; then mv "$NAME.zsync" "$OUT/"; fi

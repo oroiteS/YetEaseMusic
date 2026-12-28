@@ -177,7 +177,7 @@ class PlaylistCard extends StatelessWidget {
                     child: Hover(
                       onTap: () async {
                         final d = await lib.playlistDetail(id: item.id);
-                        await AppState.I.playSongs(d.tracks, 0);
+                        await AppState.I.playAll(d.tracks);
                       },
                       builder: (_, _) => Container(
                         width: 36,

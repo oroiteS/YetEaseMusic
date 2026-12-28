@@ -58,7 +58,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                       label: '播放全部',
                       icon: Icons.play_arrow_rounded,
                       primary: true,
-                      onTap: () => AppState.I.playSongs(songs, 0),
+                      onTap: () => AppState.I.playAll(songs),
                     ),
                   PillButton(
                     label: '重新扫描',

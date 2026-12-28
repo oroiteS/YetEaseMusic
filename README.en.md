@@ -129,7 +129,7 @@ Protocol, playback, queue and cache live in a shared Rust core; the UI layer onl
 
 ## Getting started
 
-Grab the package for your platform from **[Releases](https://github.com/Gloridust/YetEaseMusic/releases/latest)**:
+Grab the package for your platform from **[Releases](https://github.com/oroiteS/YetEaseMusic/releases/latest)**:
 
 | Platform | File |
 |---|---|
@@ -141,6 +141,8 @@ Grab the package for your platform from **[Releases](https://github.com/Gloridus
 | Android | `yetease-music-<version>-android-universal.apk` (pick this if unsure about your CPU) |
 
 Once installed, you don't need to come back here: the app checks for new versions at startup (turn it off or check manually under *Settings → About*), then downloads, verifies and updates in place using the same install method – a deb upgrades as a deb, an AppImage is replaced where it is, the tarball install goes back to the same folder, and the Windows installer upgrades silently. macOS downloads and opens the dmg; Android hands the apk to the system installer.
+
+Android upgrades require the same signing key and a higher version code. Before the first release, run `tools/android/create-release-key.sh` once and back up the key. Reuse it for subsequent releases. Use increasing `vX.Y.Z` tags with Y and Z each in the range 0–99. An APK signed with a different key, including a debug key, cannot be upgraded in place to this build.
 
 ### Flatpak
 
@@ -178,7 +180,7 @@ No. YetEase only uses audio served by NetEase itself and bundles no third-party 
 GNOME on Wayland doesn't let apps keep their own windows on top. Press Alt+Space on the lyrics window and choose "Always on Top". X11, Windows and macOS keep it on top automatically.
 
 **How do I report a bug?**
-*Settings → Feedback → Export logs*, then attach the file to an [issue](https://github.com/Gloridust/YetEaseMusic/issues/new). Login credentials are stripped from exported logs.
+*Settings → Feedback → Export logs*, then attach the file to an [issue](https://github.com/oroiteS/YetEaseMusic/issues/new). Login credentials are stripped from exported logs.
 
 **What about VIP songs?**
 Log in with a VIP account to play them according to its entitlements; otherwise only previews are available.

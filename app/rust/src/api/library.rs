@@ -1,6 +1,7 @@
 //! 账号、发现、歌单、搜索。
 
 use ncm_core::ncm_api::{QrStatus, qr_login_url};
+use ncm_core::recommend;
 
 use crate::api::types::*;
 use crate::state::{core, lookup, remember, run};
@@ -84,7 +85,7 @@ pub async fn recommend_playlists(limit: i32) -> anyhow::Result<Vec<PlaylistItem>
 }
 
 pub async fn daily_songs() -> anyhow::Result<Vec<SongItem>> {
-    run(async move { Ok(songs(&core()?.api().daily_songs().await?)) }).await
+    run(async move { Ok(songs(&core()?.daily_songs_reranked().await?)) }).await
 }
 
 pub async fn user_playlists(user_id: i64) -> anyhow::Result<Vec<PlaylistItem>> {
@@ -331,36 +332,53 @@ pub fn set_storage_settings(local_dirs: Vec<String>, download_dir: String) -> an
     Ok(())
 }
 
-/// 心动模式：从「我喜欢」里挑一首作起点（当前歌曲是红心歌曲时优先用它），生成推荐序列并开始播放
+/// 心动模式以红心曲目开场，最多再取两首的相似推荐，补充请求失败时仍可播放。
 pub async fn heartbeat_mode(liked_playlist_id: i64, liked_ids: Vec<i64>) -> anyhow::Result<()> {
     run(async move {
         let c = core()?;
-        let current = c.current_song().map(|s| s.id as i64);
-        let seed = match current.filter(|id| liked_ids.contains(id)) {
-            Some(id) => id,
-            None if !liked_ids.is_empty() => liked_ids[rand_index(liked_ids.len())],
-            None => anyhow::bail!("「我喜欢的音乐」还是空的"),
-        } as u64;
-        let mut list = c.api().song_detail(&[seed]).await?;
-        list.extend(
-            c.api()
-                .intelligence_list(seed, liked_playlist_id as u64)
-                .await?,
+        let generation = c.play_gen();
+        let current = c.current_song().map(|s| s.id);
+        let liked: Vec<_> = liked_ids.into_iter().map(|id| id as u64).collect();
+        let seeds =
+            c.with_history(|h, now| recommend::pick_heartbeat_seeds(current, &liked, h, 3, now));
+        let Some(&seed) = seeds.first() else {
+            anyhow::bail!("「我喜欢的音乐」还是空的");
+        };
+        let api = c.api();
+        let extra = |id: Option<u64>| async move {
+            match id {
+                Some(id) => {
+                    tokio::time::timeout(std::time::Duration::from_secs(4), api.similar_songs(id))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .unwrap_or_default()
+                }
+                None => Vec::new(),
+            }
+        };
+        let ids = [seed];
+        let (detail, primary, second, third) = tokio::join!(
+            api.song_detail(&ids),
+            api.intelligence_list(seed, liked_playlist_id as u64),
+            extra(seeds.get(1).copied()),
+            extra(seeds.get(2).copied()),
         );
+        if c.play_gen() != generation {
+            return Ok(());
+        }
+        let first = detail.unwrap_or_default().into_iter().next();
+        let batches = vec![primary.unwrap_or_default(), second, third];
+        let list =
+            c.with_history(|h, now| recommend::build_heartbeat_queue(first, batches, h, now));
+        if list.is_empty() {
+            anyhow::bail!("暂时无法获取心动推荐，请稍后再试");
+        }
         remember(&list);
-        c.play_list(list, 0).await;
+        c.play_list_ordered_if_current(list, generation).await;
         Ok(())
     })
     .await
-}
-
-fn rand_index(n: usize) -> usize {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let t = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    t as usize % n
 }
 
 // ---------- 图片 ----------
@@ -480,7 +498,14 @@ pub async fn playlist_categories() -> anyhow::Result<Vec<CategoryItem>> {
 }
 
 pub async fn similar_songs(id: i64) -> anyhow::Result<Vec<SongItem>> {
-    run(async move { Ok(songs(&core()?.api().similar_songs(id as u64).await?)) }).await
+    run(async move {
+        let c = core()?;
+        let list = c.api().similar_songs(id as u64).await?;
+        let ranked =
+            c.with_history(|h, now| recommend::rerank_similar_songs(list, id as u64, h, now));
+        Ok(songs(&ranked))
+    })
+    .await
 }
 
 pub async fn search_playlists(

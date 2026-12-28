@@ -132,7 +132,7 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::Daily { play: do_play } => {
-            let songs = api.daily_songs().await?;
+            let songs = core.daily_songs_reranked().await?;
             if do_play {
                 play(&core, songs, 0).await?;
             } else {

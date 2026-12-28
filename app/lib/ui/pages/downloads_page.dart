@@ -46,7 +46,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                           label: '播放全部',
                           icon: Icons.play_arrow_rounded,
                           primary: true,
-                          onTap: () => AppState.I.playSongs(songs, 0),
+                          onTap: () => AppState.I.playAll(songs),
                         ),
                       PillButton(label: '打开目录', icon: Icons.folder_open_rounded, onTap: _openDir),
                     ],

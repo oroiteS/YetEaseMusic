@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../src/rust/api/playback.dart' as pb;
 import '../state.dart';
 import '../theme.dart';
+import 'player_bar.dart' show playModeIcon, playModeLabel;
 import 'widgets.dart';
 
 /// 右侧抽屉：当前播放队列
@@ -29,11 +30,26 @@ class QueuePanel extends StatelessWidget {
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 28, 24, 12),
-                  child: Row(
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      const Text('播放列表', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-                      const SizedBox(width: 8),
-                      Text('${q.length}', style: TextStyle(color: p.textTertiary)),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('播放列表', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                          const SizedBox(width: 8),
+                          Text('${q.length}', style: TextStyle(color: p.textTertiary)),
+                        ],
+                      ),
+                      ValueListenableBuilder(
+                        valueListenable: app.mode,
+                        builder: (context, mode, _) => TextButton.icon(
+                          onPressed: app.cycleMode,
+                          icon: Icon(playModeIcon(mode), size: 20),
+                          label: Text(playModeLabel(mode)),
+                        ),
+                      ),
                     ],
                   ),
                 ),

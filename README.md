@@ -129,7 +129,7 @@ YetEase 想把这些空白补上：**一套内核，多个界面，每一端都�
 
 ## 开始使用
 
-到 **[Releases](https://github.com/Gloridust/YetEaseMusic/releases/latest)** 下载对应平台的安装包：
+到 **[Releases](https://github.com/oroiteS/YetEaseMusic/releases/latest)** 下载对应平台的安装包：
 
 | 平台 | 文件 |
 |---|---|
@@ -141,6 +141,8 @@ YetEase 想把这些空白补上：**一套内核，多个界面，每一端都�
 | Android | `yetease-music-<版本>-android-universal.apk`（不确定架构就选它） |
 
 装好之后不用再来这里下载：应用会在启动时检查新版本（可在 *设置 → 关于* 里关闭或手动检查），一键下载、校验并按原来的安装方式更新——deb 用 deb 升级，AppImage 原地替换，压缩包装回原目录，Windows 安装版静默升级。macOS 会下载并打开 dmg，Android 会调起系统安装器。
+
+Android 覆盖升级要求新旧 APK 的签名一致，且新版本号更高。首次发布前运行一次 `tools/android/create-release-key.sh` 并备份生成的密钥，后续发布沿用原密钥。发布标签采用递增的 `vX.Y.Z`，其中 Y 和 Z 各为 0 到 99。调试签名或其他发行方签名的安装包无法直接升级到本仓库的正式版。
 
 ### Flatpak
 
@@ -178,7 +180,7 @@ yetease daily --play          # 播放每日推荐
 GNOME（Wayland）不允许应用自己置顶窗口。在歌词窗口上按 Alt+Space，选「置顶」即可。X11、Windows、macOS 会自动置顶。
 
 **遇到问题怎么反馈？**
-*设置 → 反馈 → 导出日志*，把生成的文件附到 [Issue](https://github.com/Gloridust/YetEaseMusic/issues/new) 里。导出的日志已自动抹掉登录凭据。
+*设置 → 反馈 → 导出日志*，把生成的文件附到 [Issue](https://github.com/oroiteS/YetEaseMusic/issues/new) 里。导出的日志已自动抹掉登录凭据。
 
 **会员歌曲呢？**
 登录有会员的账号即可按会员权益播放；未登录或非会员只能播放试听片段。

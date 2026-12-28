@@ -65,7 +65,7 @@ class _SearchPageState extends State<SearchPage> {
                   label: '播放全部',
                   icon: Icons.play_arrow_rounded,
                   primary: true,
-                  onTap: () => AppState.I.playSongs(items, 0),
+                  onTap: () => AppState.I.playAll(items),
                 ),
                 sliver: (items) => [
                   const SliverPadding(

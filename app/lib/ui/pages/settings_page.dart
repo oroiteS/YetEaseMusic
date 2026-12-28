@@ -186,7 +186,7 @@ class SettingsPage extends StatelessWidget {
                   PillButton(
                     label: '项目主页',
                     icon: Icons.open_in_new_rounded,
-                    onTap: () => openExternal('https://github.com/Gloridust/YetEaseMusic'),
+                    onTap: () => openExternal('https://github.com/oroiteS/YetEaseMusic'),
                   ),
                 ],
               ),
@@ -445,7 +445,7 @@ class _FeedbackSection extends StatelessWidget {
             PillButton(
               label: '提交 Issue',
               icon: Icons.bug_report_outlined,
-              onTap: () => openExternal('https://github.com/Gloridust/YetEaseMusic/issues/new'),
+              onTap: () => openExternal('https://github.com/oroiteS/YetEaseMusic/issues/new'),
             ),
           ],
         ),

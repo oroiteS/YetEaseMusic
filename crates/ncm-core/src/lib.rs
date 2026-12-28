@@ -1,12 +1,15 @@
 //! 业务核心：把协议层、播放器、队列和本地存储粘在一起。各端（Flutter / CLI）共用这一层。
 
+pub mod history;
 pub mod images;
 pub mod library;
 pub mod logging;
 pub mod lyrics;
 #[cfg(not(target_os = "android"))]
 pub mod media;
+mod playback;
 pub mod queue;
+pub mod recommend;
 #[cfg(not(target_os = "android"))]
 pub mod tray;
 pub mod update;
@@ -15,10 +18,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 
 use ncm_api::{Client, Quality, Session, Song};
-use ncm_player::{PlaybackState, Player, PlayerEvent, Source};
+#[cfg(not(target_os = "android"))]
+use ncm_player::PlaybackState;
+use ncm_player::{Player, PlayerEvent};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
+pub use history::PlayHistory;
 pub use lyrics::LyricLine;
 pub use ncm_api;
 pub use ncm_player;
@@ -138,6 +144,11 @@ impl Paths {
         self.data_dir.join("settings.json")
     }
 
+    /// 本地统计独立于队列、登录会话和可清除的缓存。
+    fn history_file(&self) -> PathBuf {
+        self.data_dir.join("play_history.json")
+    }
+
     fn downloads_file(&self) -> PathBuf {
         self.data_dir.join("downloads.json")
     }
@@ -164,10 +175,11 @@ pub struct Core {
     player: Player,
     paths: Paths,
     settings: Mutex<Settings>,
-    queue: Mutex<Queue>,
+    playback: Mutex<playback::Playback>,
+    history_writer: history::HistoryWriter,
+    history: Mutex<PlayHistory>,
     events: broadcast::Sender<CoreEvent>,
-    /// 连续播放失败计数，防止整张歌单都放不了时死循环
-    failures: Mutex<usize>,
+
     /// 本地音乐：id → 文件
     local: Mutex<library::LocalIndex>,
     downloads: Mutex<library::Downloads>,
@@ -185,6 +197,11 @@ impl Core {
         std::fs::create_dir_all(&paths.data_dir)?;
         std::fs::create_dir_all(&paths.cache_dir)?;
         let session: Session = read_json(&paths.session_file()).unwrap_or_default();
+        let history = PlayHistory::load(&paths.history_file()).unwrap_or_else(|e| {
+            tracing::warn!("load history: {e}");
+            PlayHistory::default()
+        });
+        let history_writer = history::HistoryWriter::new(paths.history_file())?;
         let mut settings: Settings = read_json(&paths.settings_file()).unwrap_or_default();
         // 安卓等平台取不到系统「音乐」目录时，默认值会是相对路径，改放到应用数据目录下
         if !std::path::Path::new(&settings.download_dir).is_absolute() {
@@ -207,16 +224,17 @@ impl Core {
         let (player, player_rx) = Player::new();
         player.set_volume(settings.volume);
         let (events, _) = broadcast::channel(256);
-        let mut queue = Queue::default();
-        queue.set_mode(settings.play_mode);
+        let mut playback = playback::Playback::default();
+        playback.queue.set_mode(settings.play_mode);
         let core = Arc::new(Self {
             api,
             player,
             paths,
             settings: Mutex::new(settings),
-            queue: Mutex::new(queue),
+            playback: Mutex::new(playback),
+            history_writer,
+            history: Mutex::new(history),
             events,
-            failures: Mutex::new(0),
             local: Mutex::new(Default::default()),
             downloads: Mutex::new(Default::default()),
             downloading: Mutex::new(Default::default()),
@@ -238,7 +256,7 @@ impl Core {
             d.prune();
             *core.downloads.lock().unwrap() = d;
         }
-        core.save_settings();
+        core.save_settings(&core.settings());
         core.save_session();
 
         // 播放器事件桥：转发给订阅者，并在曲目结束时自动切歌
@@ -254,38 +272,9 @@ impl Core {
             })?;
         let weak: Weak<Self> = Arc::downgrade(&core);
         tokio::spawn(async move {
-            // 用于识别跳转：位置偏离「上次位置 + 经过时间」太多就同步给系统控件
-            let mut last: Option<(u64, std::time::Instant)> = None;
             while let Some(e) = rx.recv().await {
                 let Some(core) = weak.upgrade() else { break };
-                match &e {
-                    PlayerEvent::State(_) => {
-                        core.media_playback();
-                        last = None;
-                    }
-                    PlayerEvent::Position { position_ms, .. } => {
-                        let jumped = last.is_some_and(|(p, t)| {
-                            let expected = p + t.elapsed().as_millis() as u64;
-                            position_ms.abs_diff(expected) > 1500
-                        });
-                        if jumped {
-                            core.media_playback();
-                        }
-                        last = Some((*position_ms, std::time::Instant::now()));
-                    }
-                    _ => {}
-                }
-                if matches!(e, PlayerEvent::Ended) {
-                    let next = core.queue.lock().unwrap().after_end();
-                    if let Some(i) = next {
-                        let c = core.clone();
-                        tokio::spawn(async move { c.play_index(i).await });
-                    }
-                }
-                if matches!(e, PlayerEvent::State(PlaybackState::Playing)) {
-                    *core.failures.lock().unwrap() = 0;
-                }
-                let _ = core.events.send(CoreEvent::Player(e));
+                core.player_event(e);
             }
         });
         Ok(core)
@@ -326,27 +315,42 @@ impl Core {
     }
 
     pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) {
-        let s = {
-            let mut s = self.settings.lock().unwrap();
-            f(&mut s);
-            s.clone()
-        };
+        let mut s = self.settings.lock().unwrap();
+        let old_mode = s.play_mode;
+        f(&mut s);
+        if old_mode != s.play_mode {
+            let mut p = self.playback.lock().unwrap();
+            self.with_history(|history, now| {
+                p.queue.set_mode_with_history(s.play_mode, history, now)
+            });
+        }
         self.api.set_real_ip(s.use_cn_ip.then(|| s.cn_ip.clone()));
         self.player.set_volume(s.volume);
         #[cfg(not(target_os = "android"))]
         if let Some(m) = self.media.lock().unwrap().as_ref() {
             m.update(media::Update::Volume(s.volume));
         }
-        self.queue.lock().unwrap().set_mode(s.play_mode);
-        self.save_settings();
+        self.save_settings(&s);
         self.emit(CoreEvent::SettingsChanged);
     }
 
-    fn save_settings(&self) {
-        let s = self.settings.lock().unwrap().clone();
-        if let Err(e) = write_json(&self.paths.settings_file(), &s) {
+    /// 设置变更和写入在同一临界区内完成，避免旧快照覆盖新值。
+    fn save_settings(&self, s: &Settings) {
+        if let Err(e) = write_json(&self.paths.settings_file(), s) {
             tracing::warn!("save settings: {e}");
         }
+    }
+
+    /// 同步读取历史，避免复制整张表，也不让调用者跨 await 持锁。
+    pub fn with_history<T>(&self, read: impl FnOnce(&PlayHistory, u64) -> T) -> T {
+        read(&self.history.lock().unwrap(), history::now_secs())
+    }
+
+    /// 同步更新内存，落盘交给独立线程。
+    fn record_history(&self, song: &Song, action: history::Action) {
+        let now = history::now_secs();
+        action.apply(&mut self.history.lock().unwrap(), song, now);
+        self.history_writer.send(action, song, now);
     }
 
     // ---------- 登录 ----------
@@ -366,116 +370,10 @@ impl Core {
         r.map_err(Into::into)
     }
 
-    // ---------- 播放 ----------
-
-    pub fn queue(&self) -> Queue {
-        self.queue.lock().unwrap().clone()
-    }
-
-    pub fn current_song(&self) -> Option<Song> {
-        self.queue.lock().unwrap().current_song().cloned()
-    }
-
-    /// 用一组歌替换队列并从 `index` 开始播放
-    pub async fn play_list(&self, songs: Vec<Song>, index: usize) {
-        self.queue.lock().unwrap().replace(songs, index);
-        self.emit(CoreEvent::QueueChanged);
-        self.play_index(index).await;
-    }
-
-    pub fn enqueue_next(&self, song: Song) {
-        self.queue.lock().unwrap().play_next(song);
-        self.emit(CoreEvent::QueueChanged);
-    }
-
-    pub async fn next(&self) {
-        let i = self.queue.lock().unwrap().next();
-        if let Some(i) = i {
-            self.play_index(i).await;
-        }
-    }
-
-    pub async fn prev(&self) {
-        // 播放超过 3 秒时"上一首"回到开头，和主流播放器一致
-        if self.player.position_ms() > 3000 {
-            self.player.seek(0);
-            return;
-        }
-        let i = self.queue.lock().unwrap().prev();
-        if let Some(i) = i {
-            self.play_index(i).await;
-        }
-    }
-
-    pub async fn play_index(&self, index: usize) {
-        let song = {
-            let mut q = self.queue.lock().unwrap();
-            if index >= q.songs.len() {
-                return;
-            }
-            q.current = Some(index);
-            q.songs[index].clone()
-        };
-        self.emit(CoreEvent::TrackChanged(Some(song.clone())));
-        self.media_metadata(&song);
-        tracing::info!(id = song.id, name = %song.name, "play");
-        if let Err(msg) = self.start(&song).await {
-            tracing::warn!(id = song.id, "play failed: {msg}");
-            self.emit(CoreEvent::Notice(format!(
-                "《{}》无法播放：{msg}",
-                song.name
-            )));
-            let (skip, len) = {
-                let mut f = self.failures.lock().unwrap();
-                *f += 1;
-                (*f, self.queue.lock().unwrap().songs.len())
-            };
-            if skip < len.min(5) {
-                Box::pin(self.next()).await;
-            } else {
-                self.player.stop();
-            }
-        }
-    }
-
-    async fn start(&self, song: &Song) -> std::result::Result<(), String> {
-        if let Some(path) = self.local_path(song.id) {
-            self.player.load(Source::File(path), true);
-            return Ok(());
-        }
-        let quality = self.settings.lock().unwrap().quality;
-        let url = self
-            .api
-            .song_url(song.id, quality)
-            .await
-            .map_err(|e| e.to_string())?;
-        let Some(link) = url.url.filter(|u| !u.is_empty()) else {
-            return Err(if song.fee == 1 {
-                "需要会员".into()
-            } else {
-                "暂无版权".into()
-            });
-        };
-        if url.free_trial.as_ref().is_some_and(|v| !v.is_null()) {
-            self.emit(CoreEvent::Notice(format!("《{}》为试听片段", song.name)));
-        }
-        let ext = url.format.as_deref().unwrap_or("mp3").to_ascii_lowercase();
-        let level = url.level.as_deref().unwrap_or(quality.level());
-        let cache_path = self
-            .paths
-            .cache_dir
-            .join("audio")
-            .join(format!("{}-{level}.{ext}", song.id));
-        self.player.load(
-            Source::Url {
-                url: link,
-                cache_path,
-            },
-            true,
-        );
-        // 每次开始新歌顺带检查一次缓存容量（扫描目录很便宜）
-        self.prune_caches();
-        Ok(())
+    /// 命令行和图形客户端使用同一套每日推荐排序。
+    pub async fn daily_songs_reranked(&self) -> Result<Vec<Song>> {
+        let songs = self.api.daily_songs().await?;
+        Ok(self.with_history(|h, now| recommend::rerank_daily_songs(songs, h, now)))
     }
 
     /// 本地文件或已下载文件的路径
@@ -672,7 +570,7 @@ impl Core {
         let s = self.settings();
         let header = format!(
             "YetEase Music {} · {} {} · 登录: {} · 音质: {:?} · 海外模式: {}\n{extra}",
-            env!("CARGO_PKG_VERSION"),
+            option_env!("YETEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
             std::env::consts::OS,
             std::env::consts::ARCH,
             self.api.is_logged_in(),
@@ -770,9 +668,11 @@ impl Core {
 
     fn media_playback(&self) {
         #[cfg(not(target_os = "android"))]
+        let current = self.current_song();
+        #[cfg(not(target_os = "android"))]
         if let Some(t) = self.tray.lock().unwrap().as_ref() {
-            let song = self
-                .current_song()
+            let song = current
+                .as_ref()
                 .map(|s| format!("{} - {}", s.name, s.artist_names()));
             t.update(song, self.player.state() == PlaybackState::Playing);
         }
@@ -781,7 +681,7 @@ impl Core {
             let st = self.player.state();
             m.update(media::Update::Playback {
                 playing: st == PlaybackState::Playing,
-                stopped: st == PlaybackState::Stopped && self.current_song().is_none(),
+                stopped: st == PlaybackState::Stopped && current.is_none(),
                 position_ms: self.player.position_ms(),
             });
         }

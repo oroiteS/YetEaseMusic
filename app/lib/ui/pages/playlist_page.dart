@@ -163,7 +163,7 @@ class _Header extends StatelessWidget {
                               label: '播放全部',
                               icon: Icons.play_arrow_rounded,
                               primary: true,
-                              onTap: d.tracks.isEmpty ? null : () => AppState.I.playSongs(d.tracks, 0),
+                              onTap: d.tracks.isEmpty ? null : () => AppState.I.playAll(d.tracks),
                             ),
                             const SizedBox(width: 12),
                             PillButton(
@@ -171,10 +171,7 @@ class _Header extends StatelessWidget {
                               icon: Icons.shuffle_rounded,
                               onTap: d.tracks.isEmpty
                                   ? null
-                                  : () {
-                                      final list = [...d.tracks]..shuffle();
-                                      AppState.I.playSongs(list, 0);
-                                    },
+                                  : () => AppState.I.playShuffled(d.tracks),
                             ),
                             const SizedBox(width: 10),
                             PillButton(

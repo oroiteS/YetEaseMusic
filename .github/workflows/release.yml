@@ -1,14 +1,20 @@
 # 跨平台构建与发布。
-# - 推送 v* 标签：四个平台全部构建成功后创建 Release 并上传安装包
+# - 推送 v* 标签：测试通过后，发布四个平台中构建成功的产物
 # - 手动触发或提 PR：只构建，不发布（release 一步会显示为跳过），产物在 Actions 页面的 Artifacts 里下载
 # - 只改文档的 PR（*.md、doc/、LICENSE）不触发构建
-# - 每个平台构建完都会用同一份产物跑冒烟测试（Windows / macOS 真机截图巡览，Android 模拟器前后台播放）
+# - 手动勾选 run_smoke 时运行 Windows、macOS 和 Android 冒烟测试
 name: Build & Release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      run_smoke:
+        description: 运行 Windows、macOS 和 Android 冒烟测试
+        type: boolean
+        required: false
+        default: false
   # PR 上只构建不发布，用来提前发现各平台的编译问题；纯文档改动跳过
   pull_request:
     paths-ignore:
@@ -33,16 +39,38 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      build_number: ${{ steps.v.outputs.build_number }}
     steps:
       - uses: actions/checkout@v4
       - id: v
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             v="${GITHUB_REF_NAME#v}"
+            # 每个次版本、补丁号各占两位，越界会与下一版本冲突。
+            if [[ ! "$v" =~ ^([0-9]{1,6})\.([0-9]{1,2})\.([0-9]{1,2})$ ]]; then
+              echo "::error::发布标签须为 vX.Y.Z，Y 和 Z 均为 0 到 99"
+              exit 1
+            fi
+            build_number=$((10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}))
+            if (( build_number < 1 || build_number > 2100000000 )); then
+              echo "::error::Android versionCode 超出范围"
+              exit 1
+            fi
           else
             v="$(grep '^version:' app/pubspec.yaml | sed -E 's/version: ([^+]+).*/\1/')-dev.${GITHUB_RUN_NUMBER}"
           fi
+          echo "build_number=${build_number:-$GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 系统依赖
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
 
   linux:
     needs: version
@@ -50,6 +78,8 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       V: ${{ needs.version.outputs.version }}
+      YETEASE_VERSION: ${{ needs.version.outputs.version }}
+      BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
     steps:
       - uses: actions/checkout@v4
       - name: 系统依赖
@@ -63,13 +93,11 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - name: 测试
-        run: cargo test --workspace --locked
       - name: 构建命令行版
         run: cargo build --release --locked -p ncm-cli
       - name: 构建桌面版
         working-directory: app
-        run: flutter build linux --release
+        run: flutter build linux --release --build-name="$V" --build-number="$BUILD_NUMBER"
       - name: 打包
         run: |
           mkdir -p dist
@@ -102,6 +130,8 @@ jobs:
     runs-on: windows-latest
     env:
       V: ${{ needs.version.outputs.version }}
+      YETEASE_VERSION: ${{ needs.version.outputs.version }}
+      BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -115,7 +145,7 @@ jobs:
         run: cargo build --release --locked -p ncm-cli
       - name: 构建桌面版
         working-directory: app
-        run: flutter build windows --release
+        run: flutter build windows --release --build-name="$env:V" --build-number="$env:BUILD_NUMBER"
       - name: 打包
         shell: pwsh
         run: |
@@ -137,6 +167,8 @@ jobs:
     runs-on: macos-latest
     env:
       V: ${{ needs.version.outputs.version }}
+      YETEASE_VERSION: ${{ needs.version.outputs.version }}
+      BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -155,7 +187,7 @@ jobs:
           lipo -create -output yetease target/aarch64-apple-darwin/release/yetease target/x86_64-apple-darwin/release/yetease
       - name: 构建桌面版
         working-directory: app
-        run: flutter build macos --release
+        run: flutter build macos --release --build-name="$V" --build-number="$BUILD_NUMBER"
       - name: 打包
         run: |
           mkdir -p dist dmg
@@ -175,8 +207,30 @@ jobs:
     runs-on: ubuntu-latest
     env:
       V: ${{ needs.version.outputs.version }}
+      YETEASE_VERSION: ${{ needs.version.outputs.version }}
+      BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
     steps:
       - uses: actions/checkout@v4
+      - name: 准备发布签名
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::发布 APK 必须使用固定签名。首次发布请运行一次 tools/android/create-release-key.sh，已有密钥请恢复原签名配置。"
+              exit 1
+            fi
+            echo "::warning::签名配置不完整，测试 APK 使用 debug 签名，不能覆盖正式版"
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=yetease"
+            echo "keyPassword=$KEYSTORE_PASSWORD"
+          } > app/android/key.properties
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -198,34 +252,17 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" > /dev/null && break
             echo "第 $i 次安装失败，重试"; sleep 15
           done
-      - name: 准备发布签名
-        # 仓库配置了签名密钥（tools/android/create-release-key.sh）时用它签名，各版本签名一致才能覆盖安装；
-        # 没有配置（比如别人 fork 的仓库）时退回 debug 签名
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::warning::没有配置 ANDROID_KEYSTORE_BASE64，APK 使用 debug 签名，用户无法覆盖安装新版本"
-            exit 0
-          fi
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          {
-            echo "storeFile=$RUNNER_TEMP/release.jks"
-            echo "storePassword=$KEYSTORE_PASSWORD"
-            echo "keyAlias=yetease"
-            echo "keyPassword=$KEYSTORE_PASSWORD"
-          } > app/android/key.properties
       - name: 构建 APK
         working-directory: app
         run: |
-          flutter build apk --release
-          flutter build apk --release --split-per-abi
+          flutter build apk --release --build-name="$V" --build-number="$BUILD_NUMBER"
+          # split 构建可能清理同一输出目录，先保存通用包
+          mkdir -p ../dist
+          cp build/app/outputs/flutter-apk/app-release.apk "../dist/yetease-music-$V-android-universal.apk"
+          flutter build apk --release --split-per-abi --build-name="$V" --build-number="$BUILD_NUMBER"
       - name: 打包
         run: |
-          mkdir -p dist
           out=app/build/app/outputs/flutter-apk
-          cp "$out/app-release.apk" "dist/yetease-music-$V-android-universal.apk"
           for abi in arm64-v8a armeabi-v7a x86_64; do
             cp "$out/app-$abi-release.apk" "dist/yetease-music-$V-android-$abi.apk"
           done
@@ -237,6 +274,7 @@ jobs:
   # ---------- 冒烟测试：用本轮构建出来的包，在真实机器 / 模拟器上安装运行 ----------
 
   smoke-windows:
+    if: ${{ inputs.run_smoke == true }}
     needs: windows
     runs-on: windows-latest
     steps:
@@ -285,6 +323,7 @@ jobs:
             logs
 
   smoke-macos:
+    if: ${{ inputs.run_smoke == true }}
     needs: macos
     runs-on: macos-latest
     steps:
@@ -336,6 +375,7 @@ jobs:
             logs
 
   smoke-android:
+    if: ${{ inputs.run_smoke == true }}
     needs: android
     runs-on: ubuntu-latest
     steps:
@@ -369,8 +409,8 @@ jobs:
 
   release:
     # 某个平台失败时其余平台照常发布（失败的平台修好后可重新运行，--clobber 补传）
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
-    needs: [version, linux, windows, macos, android]
+    if: ${{ always() && !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.test.result == 'success' && (needs.linux.result == 'success' || needs.windows.result == 'success' || needs.macos.result == 'success' || needs.android.result == 'success') }}
+    needs: [version, test, linux, windows, macos, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
