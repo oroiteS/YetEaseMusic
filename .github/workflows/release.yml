@@ -2,7 +2,7 @@
 # - 推送 v* 标签：测试通过后，发布四个平台中构建成功的产物
 # - 手动触发或提 PR：只构建，不发布（release 一步会显示为跳过），产物在 Actions 页面的 Artifacts 里下载
 # - 只改文档的 PR（*.md、doc/、LICENSE）不触发构建
-# - 手动勾选 run_smoke 时运行 Windows、macOS 和 Android 冒烟测试
+# - 默认运行 Windows、macOS 和 Android 冒烟测试（不阻断发布）；手动触发时可勾选 skip_smoke 跳过
 name: Build & Release
 
 on:
@@ -10,8 +10,8 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      run_smoke:
-        description: 运行 Windows、macOS 和 Android 冒烟测试
+      skip_smoke:
+        description: 跳过 Windows、macOS 和 Android 冒烟测试
         type: boolean
         required: false
         default: false
@@ -164,7 +164,8 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-latest
+    # macos-latest（arm64 池）容量紧张常排队超时；macos-26-intel 同代系统且产出相同的 arm64+x86_64 通用包
+    runs-on: macos-26-intel
     env:
       V: ${{ needs.version.outputs.version }}
       YETEASE_VERSION: ${{ needs.version.outputs.version }}
@@ -274,7 +275,7 @@ jobs:
   # ---------- 冒烟测试：用本轮构建出来的包，在真实机器 / 模拟器上安装运行 ----------
 
   smoke-windows:
-    if: ${{ inputs.run_smoke == true }}
+    if: ${{ inputs.skip_smoke != true }}
     needs: windows
     runs-on: windows-latest
     steps:
@@ -323,9 +324,9 @@ jobs:
             logs
 
   smoke-macos:
-    if: ${{ inputs.run_smoke == true }}
+    if: ${{ inputs.skip_smoke != true }}
     needs: macos
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -375,7 +376,7 @@ jobs:
             logs
 
   smoke-android:
-    if: ${{ inputs.run_smoke == true }}
+    if: ${{ inputs.skip_smoke != true }}
     needs: android
     runs-on: ubuntu-latest
     steps:
