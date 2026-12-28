@@ -33,10 +33,10 @@ class PlayerBar extends StatelessWidget {
       height: Tokens.playerBarHeight + 4 + inset.bottom,
       padding: EdgeInsets.only(left: inset.left, right: inset.right, bottom: inset.bottom),
       color: dark ? Colors.transparent : p.surface,
-      child: Column(
+      child: Stack(
         children: [
-          ProgressLine(dark: dark),
-          Expanded(
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
             child: LayoutBuilder(
               builder: (context, c) {
                 final narrow = c.maxWidth < 760;
@@ -126,6 +126,8 @@ class PlayerBar extends StatelessWidget {
               },
             ),
           ),
+          // 顶部 18px 独立触控热区，视觉保持 3~5px 细线，触屏上点击与拖动不再漏检
+          Positioned(top: 0, left: 0, right: 0, child: ProgressLine(dark: dark, hitHeight: 18)),
         ],
       ),
     );
@@ -600,11 +602,12 @@ class _TimeLabel extends StatelessWidget {
   }
 }
 
-/// 播放栏顶部的细进度条：悬停变粗，可点击或拖动跳转
+/// 播放栏顶部的细进度条：悬停或拖动时变粗，可点击或拖动跳转
 class ProgressLine extends StatefulWidget {
-  const ProgressLine({super.key, this.dark = false});
+  const ProgressLine({super.key, this.dark = false, this.hitHeight = 16});
 
   final bool dark;
+  final double hitHeight;
 
   @override
   State<ProgressLine> createState() => _ProgressLineState();
@@ -632,17 +635,22 @@ class _ProgressLineState extends State<ProgressLine> {
           onExit: (_) => setState(() => _hover = false),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapUp: (d) => _seekTo(frac(d.localPosition)),
+            onTapDown: (d) => setState(() => _drag = frac(d.localPosition)),
+            onTapUp: (d) {
+              _seekTo(frac(d.localPosition));
+              setState(() => _drag = null);
+            },
+            onTapCancel: () => setState(() => _drag = null),
             onHorizontalDragStart: (d) => setState(() => _drag = frac(d.localPosition)),
             onHorizontalDragUpdate: (d) => setState(() => _drag = frac(d.localPosition)),
             onHorizontalDragEnd: (_) {
               if (_drag != null) _seekTo(_drag!);
               setState(() => _drag = null);
             },
+            onHorizontalDragCancel: () => setState(() => _drag = null),
             child: SizedBox(
-              height: 4,
-              child: OverflowBox(
-                maxHeight: 12,
+              height: widget.hitHeight,
+              child: Align(
                 alignment: Alignment.topCenter,
                 child: ListenableBuilder(
                   listenable: Listenable.merge([app.position, app.duration, app.buffered]),
@@ -656,7 +664,7 @@ class _ProgressLineState extends State<ProgressLine> {
                         ? Colors.white.withValues(alpha: 0.22)
                         : p.textTertiary.withValues(alpha: 0.35);
                     return SizedBox(
-                      height: 12,
+                      height: h,
                       child: Stack(
                         children: [
                           AnimatedContainer(duration: const Duration(milliseconds: 120), height: h, color: track),

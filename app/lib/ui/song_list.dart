@@ -53,13 +53,14 @@ class _Columns extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, c) {
         final wide = c.maxWidth > 640;
+        final compact = c.maxWidth < 480;
         return Row(
           children: [
-            SizedBox(width: 52, child: index),
+            SizedBox(width: compact ? 34 : 52, child: index),
             Expanded(flex: 5, child: title),
             if (wide) ...[const SizedBox(width: 16), Expanded(flex: 3, child: album)],
-            SizedBox(width: 56, child: like),
-            SizedBox(width: 72, child: duration),
+            SizedBox(width: compact ? 42 : 56, child: like),
+            SizedBox(width: compact ? 48 : 72, child: duration),
           ],
         );
       },

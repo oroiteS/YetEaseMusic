@@ -47,6 +47,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
 
   @override
   Widget build(BuildContext context) {
+    final gutter = MediaQuery.sizeOf(context).width < 600 ? 16.0 : Tokens.pageGutter;
     return AsyncView<PlaylistDetailInfo>(
       future: _future,
       onRetry: () => setState(() => _future = _load()),
@@ -65,7 +66,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         return CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(Tokens.pageGutter, 8, Tokens.pageGutter, 16),
+              padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 16),
               sliver: SliverToBoxAdapter(
                 child: _Header(d: d, onFilter: (v) => setState(() => _filter = v)),
               ),
@@ -73,12 +74,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
             if (tracks.isEmpty)
               SliverFillRemaining(hasScrollBody: false, child: EmptyState(text: q.isEmpty ? '空空如也' : '没有匹配的歌曲'))
             else ...[
-              const SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: Tokens.pageGutter),
-                sliver: SliverToBoxAdapter(child: SongListHeader()),
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: gutter),
+                sliver: const SliverToBoxAdapter(child: SongListHeader()),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(Tokens.pageGutter, 4, Tokens.pageGutter, Tokens.pageGutter),
+                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, gutter),
                 sliver: SliverSongList(songs: tracks),
               ),
             ],
@@ -100,35 +101,120 @@ class _Header extends StatelessWidget {
     final p = context.palette;
     final s = d.summary;
     final liked = s.specialType == 5;
+    final meta = [
+      if (s.creatorName != null) s.creatorName!,
+      if (s.trackCount > 0) '${d.tracks.length} 首',
+      if (s.playCount > 0) '播放 ${formatCount(s.playCount)}',
+    ].join('  ·  ');
+    final canSubscribe = s.id > 0 && s.creatorId != AppState.I.account.value?.userId;
+
+    Widget buildCover(double coverSize) => liked
+        ? Container(
+            width: coverSize,
+            height: coverSize,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(Tokens.radiusL),
+              gradient: const LinearGradient(
+                colors: [Color(0xFFFF6B7A), Tokens.accent],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: Icon(Icons.favorite_rounded, color: Colors.white, size: coverSize * 0.42),
+          )
+        : Cover(url: s.coverUrl, size: coverSize, radius: Tokens.radiusL);
+
+    List<Widget> buildActions() => [
+      PillButton(
+        label: '播放全部',
+        icon: Icons.play_arrow_rounded,
+        primary: true,
+        onTap: d.tracks.isEmpty ? null : () => AppState.I.playAll(d.tracks),
+      ),
+      PillButton(
+        label: '随机播放',
+        icon: Icons.shuffle_rounded,
+        onTap: d.tracks.isEmpty ? null : () => AppState.I.playShuffled(d.tracks),
+      ),
+      PillButton(
+        label: '下载全部',
+        icon: Icons.download_outlined,
+        onTap: d.tracks.isEmpty ? null : () => downloadSongs(d.tracks),
+      ),
+      // 别人的歌单才显示收藏（自己创建的、每日推荐不显示）
+      if (canSubscribe)
+        SubscribeButton(
+          initial: Future.value(s.subscribed),
+          onChange: (on) => lib.setPlaylistSubscribed(id: s.id, enable: on),
+          confirmOff: '网易云要求人机验证，第三方客户端无法重新收藏歌单。取消后如需恢复，只能在手机 App 中重新收藏。',
+        ),
+    ];
+
     return LayoutBuilder(
       builder: (context, c) {
+        // 手机/窄屏下按钮与搜索框独立成行并自动换行，避免溢出右侧导致点击失效
+        if (c.maxWidth < 580) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  buildCover(104),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, height: 1.25),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          meta,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.textSecondary, fontSize: 12.5, height: 1.4),
+                        ),
+                        if (d.description != null && d.description!.trim().isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            d.description!.trim(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: p.textTertiary, fontSize: 12, height: 1.45),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Wrap(spacing: 10, runSpacing: 10, children: buildActions()),
+              const SizedBox(height: 12),
+              _FilterField(onChanged: onFilter, expand: true),
+            ],
+          );
+        }
+
         final coverSize = c.maxWidth > 700 ? 176.0 : 128.0;
-        return Column(
+        return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                liked
-                    ? Container(
-                        width: coverSize,
-                        height: coverSize,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(Tokens.radiusL),
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFFFF6B7A), Tokens.accent],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                        ),
-                        child: Icon(Icons.favorite_rounded, color: Colors.white, size: coverSize * 0.42),
-                      )
-                    : Cover(url: s.coverUrl, size: coverSize, radius: Tokens.radiusL),
-                const SizedBox(width: 28),
-                Expanded(
-                  child: SizedBox(
-                    height: coverSize,
-                    child: Column(
+            buildCover(coverSize),
+            const SizedBox(width: 28),
+            Expanded(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: coverSize),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const SizedBox(height: 6),
@@ -139,14 +225,7 @@ class _Header extends StatelessWidget {
                           style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600, height: 1.25),
                         ),
                         const SizedBox(height: 10),
-                        Text(
-                          [
-                            if (s.creatorName != null) s.creatorName!,
-                            if (s.trackCount > 0) '${d.tracks.length} 首',
-                            if (s.playCount > 0) '播放 ${formatCount(s.playCount)}',
-                          ].join('  ·  '),
-                          style: TextStyle(color: p.textSecondary, fontSize: 13),
-                        ),
+                        Text(meta, style: TextStyle(color: p.textSecondary, fontSize: 13)),
                         if (d.description != null && d.description!.trim().isNotEmpty) ...[
                           const SizedBox(height: 8),
                           Text(
@@ -156,53 +235,21 @@ class _Header extends StatelessWidget {
                             style: TextStyle(color: p.textTertiary, fontSize: 13, height: 1.5),
                           ),
                         ],
-                        const Spacer(),
-                        Row(
-                          children: [
-                            PillButton(
-                              label: '播放全部',
-                              icon: Icons.play_arrow_rounded,
-                              primary: true,
-                              onTap: d.tracks.isEmpty ? null : () => AppState.I.playAll(d.tracks),
-                            ),
-                            const SizedBox(width: 12),
-                            PillButton(
-                              label: '随机播放',
-                              icon: Icons.shuffle_rounded,
-                              onTap: d.tracks.isEmpty
-                                  ? null
-                                  : () => AppState.I.playShuffled(d.tracks),
-                            ),
-                            const SizedBox(width: 10),
-                            PillButton(
-                              label: '下载全部',
-                              icon: Icons.download_outlined,
-                              onTap: d.tracks.isEmpty ? null : () => downloadSongs(d.tracks),
-                            ),
-                            // 别人的歌单才显示收藏（自己创建的、每日推荐不显示）
-                            if (s.id > 0 && s.creatorId != AppState.I.account.value?.userId) ...[
-                              const SizedBox(width: 10),
-                              SubscribeButton(
-                                initial: Future.value(s.subscribed),
-                                onChange: (on) => lib.setPlaylistSubscribed(id: s.id, enable: on),
-                                confirmOff: '网易云要求人机验证，第三方客户端无法重新收藏歌单。取消后如需恢复，只能在手机 App 中重新收藏。',
-                              ),
-                            ],
-                            const SizedBox(width: 12),
-                            // 空间不够时搜索框先缩短，不挤出按钮
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: _FilterField(onChanged: onFilter),
-                              ),
-                            ),
-                          ],
-                        ),
                       ],
                     ),
-                  ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Wrap(spacing: 10, runSpacing: 10, children: buildActions()),
+                        ),
+                        const SizedBox(width: 12),
+                        _FilterField(onChanged: onFilter),
+                      ],
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ],
         );
@@ -212,26 +259,29 @@ class _Header extends StatelessWidget {
 }
 
 class _FilterField extends StatelessWidget {
-  const _FilterField({required this.onChanged});
+  const _FilterField({required this.onChanged, this.expand = false});
 
   final ValueChanged<String> onChanged;
+  final bool expand;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 180, maxHeight: 36),
+      constraints: BoxConstraints(maxWidth: expand ? double.infinity : 180, maxHeight: 36),
       child: TextField(
         onChanged: onChanged,
+        textAlignVertical: TextAlignVertical.center,
         style: const TextStyle(fontSize: 13),
         decoration: InputDecoration(
           hintText: '搜索歌单内歌曲',
           hintStyle: TextStyle(color: p.textTertiary, fontSize: 13),
           prefixIcon: Icon(Icons.search_rounded, size: 18, color: p.textTertiary),
+          prefixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 36),
           filled: true,
           fillColor: p.field,
           isDense: true,
-          contentPadding: EdgeInsets.zero,
+          contentPadding: const EdgeInsets.only(right: 12),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(Tokens.radiusM), borderSide: BorderSide.none),
         ),
       ),

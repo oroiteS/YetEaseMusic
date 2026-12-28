@@ -34,110 +34,165 @@ class _AlbumPageState extends State<AlbumPage> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final gutter = MediaQuery.sizeOf(context).width < 600 ? 16.0 : Tokens.pageGutter;
     return AsyncView<AlbumPageInfo>(
       future: _future,
       onRetry: () => setState(() => _future = lib.albumDetail(id: widget.id)),
       builder: (context, d) {
         final a = d.album;
         final date = a.publishTimeMs > 0 ? DateTime.fromMillisecondsSinceEpoch(a.publishTimeMs) : null;
+        final actions = [
+          PillButton(
+            label: '播放全部',
+            icon: Icons.play_arrow_rounded,
+            primary: true,
+            onTap: d.songs.isEmpty ? null : () => AppState.I.playAll(d.songs),
+          ),
+          PillButton(
+            label: '下载',
+            icon: Icons.download_outlined,
+            onTap: d.songs.isEmpty ? null : () => downloadSongs(d.songs),
+          ),
+          SubscribeButton(
+            initial: AppState.I.account.value == null ? Future.value(false) : lib.albumSubscribed(id: a.id),
+            onChange: (on) => lib.setAlbumSubscribed(id: a.id, enable: on),
+          ),
+        ];
         return CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(Tokens.pageGutter, 8, Tokens.pageGutter, 16),
+              padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 16),
               sliver: SliverToBoxAdapter(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // 专辑封面右侧露出一截唱片，和官方专辑页的样式一致
-                    SizedBox(
-                      width: 208,
-                      height: 176,
-                      child: Stack(
+                child: LayoutBuilder(
+                  builder: (context, c) {
+                    if (c.maxWidth < 560) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Positioned(
-                            left: 44,
-                            top: 8,
-                            child: ClipOval(child: Container(width: 160, height: 160, color: const Color(0xFF1B1B1D))),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Cover(url: a.coverUrl, size: 104, radius: Tokens.radiusL),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Tag('专辑'),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      a.name,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 12,
+                                      runSpacing: 4,
+                                      children: [
+                                        LinkText(
+                                          '歌手：${a.artistName}',
+                                          onTap: a.artistId > 0 ? () => openArtist(a.artistId) : null,
+                                        ),
+                                        if (date != null)
+                                          Text(
+                                            '发行：${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
+                                            style: TextStyle(color: p.textSecondary, fontSize: 12.5),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                          Cover(url: a.coverUrl, size: 176, radius: Tokens.radiusL),
+                          const SizedBox(height: 14),
+                          Wrap(spacing: 10, runSpacing: 10, children: actions),
                         ],
-                      ),
-                    ),
-                    const SizedBox(width: 24),
-                    Expanded(
-                      child: SizedBox(
-                        height: 176,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Tag('专辑'),
-                            const SizedBox(height: 6),
-                            Text(
-                              a.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
-                            ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 16,
-                              children: [
-                                LinkText(
-                                  '歌手：${a.artistName}',
-                                  onTap: a.artistId > 0 ? () => openArtist(a.artistId) : null,
+                      );
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // 专辑封面右侧露出一截唱片，和官方专辑页的样式一致
+                        SizedBox(
+                          width: 208,
+                          height: 176,
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                left: 44,
+                                top: 8,
+                                child: ClipOval(
+                                  child: Container(width: 160, height: 160, color: const Color(0xFF1B1B1D)),
                                 ),
-                                if (date != null)
-                                  Text(
-                                    '发行：${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
-                                    style: TextStyle(color: p.textSecondary, fontSize: 13),
-                                  ),
-                                if (a.company != null)
-                                  Text('${a.company}', style: TextStyle(color: p.textTertiary, fontSize: 13)),
-                              ],
-                            ),
-                            const Spacer(),
-                            Row(
-                              children: [
-                                PillButton(
-                                  label: '播放全部',
-                                  icon: Icons.play_arrow_rounded,
-                                  primary: true,
-                                  onTap: d.songs.isEmpty ? null : () => AppState.I.playAll(d.songs),
-                                ),
-                                const SizedBox(width: 10),
-                                PillButton(
-                                  label: '下载',
-                                  icon: Icons.download_outlined,
-                                  onTap: d.songs.isEmpty ? null : () => downloadSongs(d.songs),
-                                ),
-                                const SizedBox(width: 10),
-                                SubscribeButton(
-                                  initial: AppState.I.account.value == null
-                                      ? Future.value(false)
-                                      : lib.albumSubscribed(id: a.id),
-                                  onChange: (on) => lib.setAlbumSubscribed(id: a.id, enable: on),
-                                ),
-                              ],
-                            ),
-                          ],
+                              ),
+                              Cover(url: a.coverUrl, size: 176, radius: Tokens.radiusL),
+                            ],
+                          ),
                         ),
-                      ),
-                    ),
-                  ],
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 176),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Tag('专辑'),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      a.name,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 16,
+                                      children: [
+                                        LinkText(
+                                          '歌手：${a.artistName}',
+                                          onTap: a.artistId > 0 ? () => openArtist(a.artistId) : null,
+                                        ),
+                                        if (date != null)
+                                          Text(
+                                            '发行：${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
+                                            style: TextStyle(color: p.textSecondary, fontSize: 13),
+                                          ),
+                                        if (a.company != null)
+                                          Text('${a.company}', style: TextStyle(color: p.textTertiary, fontSize: 13)),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                                Wrap(spacing: 10, runSpacing: 10, children: actions),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
-            const SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: Tokens.pageGutter),
-              sliver: SliverToBoxAdapter(child: SongListHeader()),
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: gutter),
+              sliver: const SliverToBoxAdapter(child: SongListHeader()),
             ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(Tokens.pageGutter, 4, Tokens.pageGutter, 16),
+              padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 16),
               sliver: SliverSongList(songs: d.songs),
             ),
             if (a.description != null)
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(Tokens.pageGutter, 8, Tokens.pageGutter, 32),
+                padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 32),
                 sliver: SliverToBoxAdapter(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

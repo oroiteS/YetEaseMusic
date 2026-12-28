@@ -20,13 +20,14 @@ class _FeaturedState extends State<_Featured> {
 
   @override
   Widget build(BuildContext context) {
+    final gutter = MediaQuery.sizeOf(context).width < 600 ? 16.0 : Tokens.pageGutter;
     return AsyncView<List<PlaylistItem>>(
       future: _future,
       onRetry: () => setState(() => _future = lib.recommendPlaylists(limit: 30)),
       builder: (context, list) => CustomScrollView(
         slivers: [
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(Tokens.pageGutter, 4, Tokens.pageGutter, 0),
+            padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 0),
             sliver: SliverToBoxAdapter(
               child: ValueListenableBuilder(
                 valueListenable: AppState.I.account,
@@ -34,17 +35,17 @@ class _FeaturedState extends State<_Featured> {
               ),
             ),
           ),
-          const SliverPadding(
-            padding: EdgeInsets.fromLTRB(Tokens.pageGutter, 20, Tokens.pageGutter, 14),
-            sliver: SliverToBoxAdapter(child: _SectionTitle('推荐歌单')),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(gutter, 20, gutter, 14),
+            sliver: const SliverToBoxAdapter(child: _SectionTitle('推荐歌单')),
           ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(Tokens.pageGutter, 0, Tokens.pageGutter, Tokens.pageGutter),
+            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, gutter),
             sliver: SliverGrid(
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                 maxCrossAxisExtent: 190,
-                mainAxisSpacing: 20,
-                crossAxisSpacing: 20,
+                mainAxisSpacing: 16,
+                crossAxisSpacing: 16,
                 childAspectRatio: 0.74,
               ),
               delegate: SliverChildBuilderDelegate(
@@ -75,57 +76,82 @@ class _DailyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final day = DateTime.now().day;
-    return Hover(
-      onTap: () => Nav.push('daily', const PlaylistPage.daily()),
-      builder: (context, h) => AnimatedScale(
-        scale: h ? 1.005 : 1,
-        duration: const Duration(milliseconds: 160),
-        child: Container(
-          height: 112,
-          padding: const EdgeInsets.symmetric(horizontal: Tokens.pageGutter),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(Tokens.radiusL),
-            gradient: const LinearGradient(
-              colors: [Color(0xFFFF7A6B), Tokens.accent, Color(0xFFB8336A)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+    return LayoutBuilder(
+      builder: (context, c) {
+        final compact = c.maxWidth < 460;
+        final badgeSize = compact ? 52.0 : 68.0;
+        return Hover(
+          onTap: () => Nav.push('daily', const PlaylistPage.daily()),
+          builder: (context, h) => AnimatedScale(
+            scale: h ? 1.005 : 1,
+            duration: const Duration(milliseconds: 160),
+            child: Container(
+              constraints: BoxConstraints(minHeight: compact ? 88 : 112),
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 18 : Tokens.pageGutter,
+                vertical: compact ? 14 : 18,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(Tokens.radiusL),
+                gradient: const LinearGradient(
+                  colors: [Color(0xFFFF7A6B), Tokens.accent, Color(0xFFB8336A)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: badgeSize,
+                    height: badgeSize,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(compact ? Tokens.radiusM : Tokens.radiusL),
+                    ),
+                    child: Text(
+                      '$day',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: compact ? 24 : 32,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: compact ? 14 : 24),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '每日推荐',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: compact ? 18 : 21,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        SizedBox(height: compact ? 4 : 6),
+                        Text(
+                          '根据你的音乐口味生成，每天 6:00 更新',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Colors.white70, fontSize: compact ? 12 : 13, height: 1.35),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(width: compact ? 10 : 16),
+                  Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: compact ? 36 : 42),
+                ],
+              ),
             ),
           ),
-          child: Row(
-            children: [
-              Container(
-                width: 68,
-                height: 68,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(Tokens.radiusL),
-                ),
-                child: Text(
-                  '$day',
-                  style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w700),
-                ),
-              ),
-              const SizedBox(width: 24),
-              const Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '每日推荐',
-                      style: TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w700),
-                    ),
-                    SizedBox(height: 6),
-                    Text('根据你的音乐口味生成，每天 6:00 更新', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                  ],
-                ),
-              ),
-              const Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 42),
-            ],
-          ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
