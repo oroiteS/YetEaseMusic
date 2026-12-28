@@ -6,14 +6,14 @@
 
 **一个快、干净、好看的网易云音乐第三方客户端**
 
-Rust 原生内核 × Flutter 自绘界面 · 为 Linux 而生，也照顾 Windows 平板、安卓车机与命令行
+Rust 原生内核 × Flutter 自绘界面 · 支持 Linux、Windows、macOS、Android 与命令行
 
 [English](README.en.md) · [技术文档](doc/architecture.md) · [从源码构建](doc/building.md)
 
 ![Linux](https://img.shields.io/badge/Linux-可用-2ea44f?logo=linux&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-可用-2ea44f?logo=windows&logoColor=white)
 ![macOS](https://img.shields.io/badge/macOS-可用-2ea44f?logo=apple&logoColor=white)
-![Android](https://img.shields.io/badge/Android%20%2F%20车机-测试版-f0ad4e?logo=android&logoColor=white)
+![Android](https://img.shields.io/badge/Android-可用-2ea44f?logo=android&logoColor=white)
 ![CLI](https://img.shields.io/badge/命令行-可用-2ea44f?logo=gnometerminal&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
@@ -29,7 +29,7 @@ Rust 原生内核 × Flutter 自绘界面 · 为 Linux 而生，也照顾 Window
 
 - **Linux**：官方原生版停在 2019 年的 1.2.1，现在已经无法联网播放；
 - **Windows 平板**：只有为鼠标设计的桌面版，触屏用起来别扭；
-- **安卓车机**：手机版塞进横屏大屏，按钮小、广告多；
+- **Android**：官方客户端体积臃肿、广告与社区信息流过多；
 - **终端**：根本没有。
 
 YetEase 想把这些空白补上：**一套内核，多个界面，每一端都像是为它原生打造的。**
@@ -54,7 +54,7 @@ YetEase 想把这些空白补上：**一套内核，多个界面，每一端都�
 
 - 桌面版和命令行版用的是**同一个**播放引擎；
 - 移植到新平台只需要做界面，不用重写业务；
-- 窄窗口会自动切到紧凑布局，为手机和车机的竖屏、小屏做好准备。
+- 窄窗口会自动切到紧凑布局，为手机等窄屏设备做好准备。
 
 ### 🔒 干净
 
@@ -67,7 +67,7 @@ YetEase 想把这些空白补上：**一套内核，多个界面，每一端都�
 <table>
   <tr>
     <td width="50%"><img src="doc/screenshots/home.webp" alt="推荐页"></td>
-    <td width="50%"><img src="doc/screenshots/playlist-dark.webp" alt="歌单页（深色）"></td>
+    <td width="50%"><img src="doc/screenshots/flathub/playlist-dark.png" alt="歌单页（深色）"></td>
   </tr>
   <tr>
     <td align="center">推荐歌单</td>
@@ -97,7 +97,8 @@ YetEase 想把这些空白补上：**一套内核，多个界面，每一端都�
 | 歌单、专辑、歌手页面，歌手名与专辑名一点即达 | ✅ |
 | 搜索单曲 / 歌单 / 专辑 / 歌手（滚动加载） | ✅ |
 | 红心、心动模式、新建歌单、收藏到歌单 | ✅ |
-| 播放队列、下一首播放、四种播放模式 | ✅ |
+| 播放队列、下一首播放、四种播放模式（含持久化历史感知智能随机播放） | ✅ |
+| 轻量推荐优化（每日推荐重排、心动模式多种子多样化、相似推荐去重重排） | ✅ |
 | 边下边播 + 自动缓存（可设上限），标准到 Hi-Res 多档音质 | ✅ |
 | 逐字歌词（卡拉 OK 式高亮）、翻译、点击跳转，相似推荐 | ✅ |
 | 桌面歌词（透明悬浮、逐字填充、可锁定） | ✅ |
@@ -110,22 +111,21 @@ YetEase 想把这些空白补上：**一套内核，多个界面，每一端都�
 | 应用内检查更新、查看更新日志、一键更新（保持原安装方式与路径） | ✅ |
 | 命令行版与终端界面（`yetease tui`） | ✅ |
 | 收藏专辑、关注歌手、收藏歌单¹ | ✅ |
-| Android 后台播放、通知栏 / 锁屏控件、蓝牙与方向盘按键² | ✅ |
+| Android 后台播放、通知栏 / 锁屏控件与蓝牙媒体按键 | ✅ |
 
 ✅ 已完成
 
 ¹ 收藏歌单需要网易云的易盾人机校验，原生客户端可能被拒，被拒时会明确提示到手机 App 中操作；取消收藏不受影响。
-² 已接入 Android 媒体会话，但还没在实体车机上充分测试，欢迎反馈。
 
 ## 平台
 
 | 平台 | 状态 | 说明 |
 |---|---|---|
-| Linux（x86_64） | ✅ 可用 | 主力平台，提供 `.deb`、AppImage 与通用压缩包，Ubuntu 22.04 / Debian 12 / Fedora 35 及以上 |
+| Linux（x86_64） | ✅ 可用 | 提供 `.deb`、AppImage 与通用压缩包，Ubuntu 22.04 / Debian 12 / Fedora 35 及以上 |
 | 命令行 / 终端界面 | ✅ 可用 | 不依赖图形界面，服务器、SSH 上都能用 |
 | Windows 10 / 11（含平板） | ✅ 可用 | 安装包与免安装版，由 CI 自动构建 |
-| macOS（Intel / Apple 芯片） | ✅ 可用 | 通用 dmg，由 CI 自动构建；未签名，首次打开需右键选「打开」 |
-| Android / 安卓车机 | 🧪 测试版 | 支持后台播放与媒体按键；车机实机测试中 |
+| macOS（Intel / Apple 芯片） | ✅ 可用 | 通用 dmg，支持 Homebrew 安装；未签名，首次打开需移除隔离标记 |
+| Android | ✅ 可用 | 支持后台播放与媒体按键，由 CI 自动构建固定签名 APK（不支持车机） |
 
 ## 开始使用
 
@@ -144,17 +144,16 @@ YetEase 想把这些空白补上：**一套内核，多个界面，每一端都�
 
 Android 覆盖升级要求新旧 APK 的签名一致，且新版本号更高。首次发布前运行一次 `tools/android/create-release-key.sh` 并备份生成的密钥，后续发布沿用原密钥。发布标签采用递增的 `vX.Y.Z`，其中 Y 和 Z 各为 0 到 99。调试签名或其他发行方签名的安装包无法直接升级到本仓库的正式版。
 
-### Flatpak
+### macOS（Homebrew）
 
-社区维护者在 [FlatPark](https://flatpark.org/apps/io.github.gloridust.YetEaseMusic/) 上提供了 Flatpak 包（直接使用本项目发布的官方构建，未做改动），自动更新、沙箱运行：
+可以通过个人 Homebrew Tap（[oroiteS/homebrew-tap](https://github.com/oroiteS/homebrew-tap)）安装与更新（要求 macOS 12 Monterey 及以上，Apple Silicon / Intel 通用）：
 
 ```bash
-flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak --user remote-add --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo
-flatpak --user install flatpark io.github.gloridust.YetEaseMusic
+brew install --cask oroiteS/tap/yetease-music
+xattr -dr com.apple.quarantine "/Applications/YetEase Music.app"
 ```
 
-还没装过 Flatpak？Ubuntu 上先运行 `sudo apt install flatpak`，其他发行版见 [flatpak.org/setup](https://flatpak.org/setup/)。
+> 应用尚未经过 Apple 公证，首次打开前执行一次上面的 `xattr` 命令移除 Gatekeeper 隔离标记即可。
 
 想自己编译，见 **[doc/building.md](doc/building.md)**。
 
@@ -187,6 +186,7 @@ GNOME（Wayland）不允许应用自己置顶窗口。在歌词窗口上按 Alt+
 
 ## 致谢
 
+- [Gloridust/YetEaseMusic](https://github.com/Gloridust/YetEaseMusic)：本项目 fork 自该原仓库，感谢原作者打下的 Rust 内核与 Flutter 界面基础；
 - [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced)：接口协议的事实标准，也是本项目的主要参考；
 - [Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi)：这一切的起点；
 - [qier222/YesPlayMusic](https://github.com/qier222/YesPlayMusic)：好看的第三方客户端可以长什么样；

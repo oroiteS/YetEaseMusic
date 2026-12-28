@@ -6,14 +6,14 @@
 
 **A fast, clean and good-looking third-party client for NetEase Cloud Music**
 
-Rust native core × Flutter-rendered UI · Built for Linux first, with Windows tablets, Android head units and the terminal in mind
+Rust native core × Flutter-rendered UI · Cross-platform for Linux, Windows, macOS, Android and the terminal
 
 [中文](README.md) · [Architecture](doc/architecture.md) · [Build from source](doc/building.md)
 
 ![Linux](https://img.shields.io/badge/Linux-available-2ea44f?logo=linux&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-available-2ea44f?logo=windows&logoColor=white)
 ![macOS](https://img.shields.io/badge/macOS-available-2ea44f?logo=apple&logoColor=white)
-![Android](https://img.shields.io/badge/Android%20%2F%20car-beta-f0ad4e?logo=android&logoColor=white)
+![Android](https://img.shields.io/badge/Android-available-2ea44f?logo=android&logoColor=white)
 ![CLI](https://img.shields.io/badge/CLI-available-2ea44f?logo=gnometerminal&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
@@ -29,7 +29,7 @@ NetEase has never really cared about these places:
 
 - **Linux** – the official native client stopped at 1.2.1 in 2019 and can no longer stream;
 - **Windows tablets** – only a mouse-first desktop app, awkward to use by touch;
-- **Android head units** – the phone app stretched onto a wide screen, with tiny buttons and ads;
+- **Android** – the official app is bloated with ads and social feeds;
 - **The terminal** – nothing at all.
 
 YetEase fills those gaps: **one core, many front-ends, each feeling native to where it runs.**
@@ -54,7 +54,7 @@ Protocol, playback, queue and cache live in a shared Rust core; the UI layer onl
 
 - the desktop app and the CLI share the **same** playback engine;
 - porting to a new platform means building a UI, not rewriting the logic;
-- narrow windows switch to a compact layout, ready for phone and head-unit screens.
+- narrow windows switch to a compact layout, ready for mobile screens.
 
 ### 🔒 Clean
 
@@ -67,7 +67,7 @@ Protocol, playback, queue and cache live in a shared Rust core; the UI layer onl
 <table>
   <tr>
     <td width="50%"><img src="doc/screenshots/home.webp" alt="Discover"></td>
-    <td width="50%"><img src="doc/screenshots/playlist-dark.webp" alt="Playlist (dark)"></td>
+    <td width="50%"><img src="doc/screenshots/flathub/playlist-dark.png" alt="Playlist (dark)"></td>
   </tr>
   <tr>
     <td align="center">Recommended playlists</td>
@@ -97,7 +97,8 @@ Protocol, playback, queue and cache live in a shared Rust core; the UI layer onl
 | Playlist, album and artist pages; click any artist or album name to jump there | ✅ |
 | Search songs / playlists / albums / artists with infinite scrolling | ✅ |
 | Like, heartbeat mode, create playlists, add songs to playlists | ✅ |
-| Play queue, play next, four play modes | ✅ |
+| Play queue, play next, four play modes (with persistent history-aware smart shuffle) | ✅ |
+| Lightweight recommendation reranking (daily picks, multi-seed heartbeat mode, similar songs) | ✅ |
 | Stream-while-downloading with a size-capped cache, Standard to Hi-Res quality | ✅ |
 | Word-by-word (karaoke) lyrics, translations, click to seek, similar songs | ✅ |
 | Desktop lyrics (transparent overlay, word-by-word fill, lockable) | ✅ |
@@ -110,22 +111,21 @@ Protocol, playback, queue and cache live in a shared Rust core; the UI layer onl
 | In-app update check, changelog and one-click update (keeps your install method and location) | ✅ |
 | CLI and terminal UI (`yetease tui`) | ✅ |
 | Save albums, follow artists, save playlists¹ | ✅ |
-| Android background playback, notification / lock-screen controls, Bluetooth and steering-wheel keys² | ✅ |
+| Android background playback, notification / lock-screen controls and Bluetooth media keys | ✅ |
 
 ✅ done
 
 ¹ Saving a playlist requires NetEase's anti-bot check, which a native client may fail; you'll be told to do it in the mobile app if so. Unsaving always works.
-² Built on the Android media session, but not yet tested much on real head units – feedback welcome.
 
 ## Platforms
 
 | Platform | Status | Notes |
 |---|---|---|
-| Linux (x86_64) | ✅ available | Primary target; `.deb`, AppImage and a generic tarball for Ubuntu 22.04 / Debian 12 / Fedora 35 and later |
+| Linux (x86_64) | ✅ available | `.deb`, AppImage and a generic tarball for Ubuntu 22.04 / Debian 12 / Fedora 35 and later |
 | CLI / terminal UI | ✅ available | No GUI needed; works on servers and over SSH |
 | Windows 10 / 11 (incl. tablets) | ✅ available | Installer and portable zip, built by CI |
-| macOS (Intel / Apple silicon) | ✅ available | Universal dmg built by CI; unsigned, so right-click → Open the first time |
-| Android / head units | 🧪 beta | Background playback and media keys supported; real head-unit testing in progress |
+| macOS (Intel / Apple silicon) | ✅ available | Universal dmg built by CI, installable via Homebrew; unsigned, remove quarantine on first launch |
+| Android | ✅ available | Background playback and media keys, signed release APKs built by CI (head units not supported) |
 
 ## Getting started
 
@@ -144,17 +144,16 @@ Once installed, you don't need to come back here: the app checks for new version
 
 Android upgrades require the same signing key and a higher version code. Before the first release, run `tools/android/create-release-key.sh` once and back up the key. Reuse it for subsequent releases. Use increasing `vX.Y.Z` tags with Y and Z each in the range 0–99. An APK signed with a different key, including a debug key, cannot be upgraded in place to this build.
 
-### Flatpak
+### macOS (Homebrew)
 
-A community maintainer publishes a Flatpak on [FlatPark](https://flatpark.org/apps/io.github.gloridust.YetEaseMusic/), repackaging this project's official build unmodified, with automatic updates and sandboxing:
+Install and upgrade via [oroiteS/homebrew-tap](https://github.com/oroiteS/homebrew-tap) (macOS 12 Monterey+, Apple Silicon & Intel universal):
 
 ```bash
-flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak --user remote-add --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo
-flatpak --user install flatpark io.github.gloridust.YetEaseMusic
+brew install --cask oroiteS/tap/yetease-music
+xattr -dr com.apple.quarantine "/Applications/YetEase Music.app"
 ```
 
-New to Flatpak? On Ubuntu run `sudo apt install flatpak` first; for other distributions see [flatpak.org/setup](https://flatpak.org/setup/).
+> The app is not notarized by Apple; run the `xattr` command once after installing to clear Gatekeeper quarantine before first launch.
 
 To build it yourself, see **[doc/building.md](doc/building.md)**.
 
@@ -187,6 +186,7 @@ Log in with a VIP account to play them according to its entitlements; otherwise 
 
 ## Acknowledgements
 
+- [Gloridust/YetEaseMusic](https://github.com/Gloridust/YetEaseMusic) – the upstream repository this fork is based on;
 - [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) – the de-facto protocol reference and this project's main source of truth;
 - [Binaryify/NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) – where it all started;
 - [qier222/YesPlayMusic](https://github.com/qier222/YesPlayMusic) – proof that a third-party client can look great;
