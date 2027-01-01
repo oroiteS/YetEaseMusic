@@ -126,7 +126,7 @@ async fn serve_client(
             };
             let Ok(c) = core() else { break };
             match cmd.as_str() {
-                "toggle" => c.player().toggle(),
+                "toggle" => c.toggle().await,
                 "next" => c.next().await,
                 "prev" => c.prev().await,
                 _ => {}

@@ -107,7 +107,7 @@ class _ShellState extends State<Shell> with WindowListener {
               // 导航栏下面是播放条；播放页打开时是深色背景
               navBar: open ? const Color(0xFF15151A) : p.surface,
             ),
-            child: child!,
+            child: AppBackScope(scaffold: _scaffold, playerOpen: AppState.I.nowPlayingOpen, child: child!),
           ),
           child: Scaffold(
             key: _scaffold,
@@ -404,7 +404,7 @@ class _TopBarState extends State<TopBar> {
             ValueListenableBuilder(
               valueListenable: app.account,
               builder: (context, acc, _) => Hover(
-                onTap: acc == null ? () => showLoginDialog(context) : () => Nav.root('settings', const SettingsPage()),
+                onTap: acc == null ? () => showLoginDialog(context) : () => Nav.push('settings', const SettingsPage()),
                 builder: (_, h) => Row(
                   children: [
                     acc?.avatarUrl != null
@@ -430,7 +430,7 @@ class _TopBarState extends State<TopBar> {
               ),
             ),
             const SizedBox(width: 12),
-            IconBtn(Icons.settings_outlined, tooltip: '设置', onTap: () => Nav.root('settings', const SettingsPage())),
+            IconBtn(Icons.settings_outlined, tooltip: '设置', onTap: () => Nav.push('settings', const SettingsPage())),
             if (isDesktop && !Platform.isMacOS) ...[
               Container(width: 1, height: 18, margin: const EdgeInsets.symmetric(horizontal: 10), color: p.divider),
               const WindowButtons(),

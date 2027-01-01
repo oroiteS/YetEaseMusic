@@ -174,6 +174,7 @@ pub enum PlayOrder {
     RepeatAll,
     RepeatOne,
     Shuffle,
+    Random,
 }
 
 impl From<PlayMode> for PlayOrder {
@@ -183,6 +184,7 @@ impl From<PlayMode> for PlayOrder {
             PlayMode::RepeatAll => Self::RepeatAll,
             PlayMode::RepeatOne => Self::RepeatOne,
             PlayMode::Shuffle => Self::Shuffle,
+            PlayMode::Random => Self::Random,
         }
     }
 }
@@ -194,6 +196,7 @@ impl From<PlayOrder> for PlayMode {
             PlayOrder::RepeatAll => Self::RepeatAll,
             PlayOrder::RepeatOne => Self::RepeatOne,
             PlayOrder::Shuffle => Self::Shuffle,
+            PlayOrder::Random => Self::Random,
         }
     }
 }
@@ -282,6 +285,7 @@ pub struct PlayerSnapshot {
     pub current: Option<SongItem>,
     pub queue: Vec<SongItem>,
     pub queue_index: Option<i32>,
+    pub heartbeat: bool,
 }
 
 #[derive(Debug, Clone)]

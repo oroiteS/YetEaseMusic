@@ -38,6 +38,7 @@ pub async fn bootstrap(data_dir: Option<String>, cache_dir: Option<String>) -> a
         };
         ncm_core::logging::init(&paths.data_dir);
         let c = Core::new(paths)?;
+        remember(&c.queue().songs);
         let _ = state::CORE.set(c);
         Ok(())
     })
@@ -95,25 +96,35 @@ pub fn snapshot() -> anyhow::Result<PlayerSnapshot> {
         volume: p.volume(),
         mode: q.mode.into(),
         current: q.current_song().map(Into::into),
-        queue: q.songs.iter().map(Into::into).collect(),
-        queue_index: q.current.map(|i| i as i32),
+        queue: if q.heartbeat {
+            Vec::new()
+        } else {
+            q.songs.iter().map(Into::into).collect()
+        },
+        queue_index: q.current.filter(|_| !q.heartbeat).map(|i| i as i32),
+        heartbeat: q.heartbeat,
     })
 }
 
-/// 用一组歌（之前列表接口返回过的 id）替换队列，-1 随机播放，-2 按列表顺序播放
+/// 用一组歌替换队列，空列表清空队列，-1 均衡随机，-2 按列表顺序播放，-3 完全随机
 pub async fn play_songs(ids: Vec<i64>, index: i32) -> anyhow::Result<()> {
     run(async move {
         let c = core()?;
+        if ids.is_empty() {
+            c.play_list(Vec::new(), 0).await;
+            return Ok(());
+        }
         let ids: Vec<u64> = ids.into_iter().map(|i| i as u64).collect();
         let (_, missing) = lookup(&ids);
         if !missing.is_empty() {
             remember(&c.api().song_detail(&missing).await?);
         }
         let (songs, _) = lookup(&ids);
+        anyhow::ensure!(!songs.is_empty(), "没有可播放的歌曲");
         if index == -2 {
             c.play_list_ordered(songs).await;
         } else if index < 0 {
-            c.play_list_shuffled(songs).await;
+            c.play_list_shuffled(songs, index == -3).await;
         } else {
             c.play_list(songs, index as usize).await;
         }
@@ -148,9 +159,16 @@ pub async fn enqueue_next(id: i64) -> anyhow::Result<()> {
     .await
 }
 
-pub fn toggle() -> anyhow::Result<()> {
-    core()?.player().toggle();
-    Ok(())
+/// 切换播放状态，必要时从持久化队列加载。
+///
+/// # Errors
+/// 核心未初始化或运行时任务失败时返回错误。
+pub async fn toggle() -> anyhow::Result<()> {
+    run(async move {
+        core()?.toggle().await;
+        Ok(())
+    })
+    .await
 }
 
 pub fn pause() -> anyhow::Result<()> {
@@ -158,9 +176,16 @@ pub fn pause() -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn resume() -> anyhow::Result<()> {
-    core()?.player().play();
-    Ok(())
+/// 恢复播放，必要时从持久化队列加载。
+///
+/// # Errors
+/// 核心未初始化或运行时任务失败时返回错误。
+pub async fn resume() -> anyhow::Result<()> {
+    run(async move {
+        core()?.resume().await;
+        Ok(())
+    })
+    .await
 }
 
 pub async fn next() -> anyhow::Result<()> {
@@ -234,7 +259,10 @@ pub async fn enable_tray() -> anyhow::Result<bool> {
     {
         run(async move {
             let c = core()?;
-            Ok(c.enable_tray(include_bytes!("../../../linux/packaging/icons/64.png")).await)
+            Ok(
+                c.enable_tray(include_bytes!("../../../linux/packaging/icons/64.png"))
+                    .await,
+            )
         })
         .await
     }

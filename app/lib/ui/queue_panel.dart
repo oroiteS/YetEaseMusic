@@ -21,9 +21,23 @@ class QueuePanel extends StatelessWidget {
       child: SafeArea(
         left: false,
         child: ListenableBuilder(
-          listenable: Listenable.merge([app.queue, app.queueIndex]),
+          listenable: Listenable.merge([app.queue, app.queueIndex, app.heartbeat]),
           builder: (context, _) {
             final q = app.queue.value;
+            if (app.heartbeat.value) {
+              return Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.favorite_rounded, size: 40, color: Tokens.accent),
+                  const SizedBox(height: 12),
+                  const Text('心动模式', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 8),
+                  const Text('可切换上、下一首，点播其他歌曲即可退出'),
+                  const SizedBox(height: 18),
+                  TextButton(onPressed: app.clearQueue, child: const Text('结束心动模式')),
+                ],
+              );
+            }
             final cur = app.queueIndex.value;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -42,6 +56,12 @@ class QueuePanel extends StatelessWidget {
                           Text('${q.length}', style: TextStyle(color: p.textTertiary)),
                         ],
                       ),
+                      if (q.isNotEmpty)
+                        IconButton(
+                          onPressed: app.clearQueue,
+                          tooltip: '清空队列',
+                          icon: const Icon(Icons.delete_sweep_outlined),
+                        ),
                       ValueListenableBuilder(
                         valueListenable: app.mode,
                         builder: (context, mode, _) => TextButton.icon(
@@ -56,7 +76,7 @@ class QueuePanel extends StatelessWidget {
                 Divider(height: 1, color: p.divider),
                 Expanded(
                   child: q.isEmpty
-                      ? const EmptyState(text: '播放列表是空的', icon: Icons.queue_music_rounded)
+                      ? const EmptyState(text: '当前没有播放队列', icon: Icons.queue_music_rounded)
                       : ListView.builder(
                           itemCount: q.length,
                           itemExtent: 56,

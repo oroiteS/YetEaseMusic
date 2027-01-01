@@ -231,6 +231,38 @@ struct Track {
     _download: Option<DownloadHandle>,
 }
 
+/// 只在有样本等待输出时计时，暂停和等待解码不会误触发。
+#[derive(Default)]
+struct OutputWatch {
+    waiting: Option<(u64, Instant)>,
+    retries: u8,
+}
+
+impl OutputWatch {
+    /// 检查实际消费的帧数是否停滞。
+    ///
+    /// # Arguments
+    /// * `frames` - 当前输出流已消费的帧数。
+    /// * `queued` - 缓冲区是否仍有样本。
+    /// * `now` - 单调时钟时间。
+    ///
+    /// # Returns
+    /// 队列连续两秒没有消费时返回真。
+    fn stalled(&mut self, frames: u64, queued: bool, now: Instant) -> bool {
+        if !queued {
+            self.waiting = None;
+            return false;
+        }
+        if let Some((previous, since)) = self.waiting
+            && previous == frames
+        {
+            return now.duration_since(since) >= Duration::from_secs(2);
+        }
+        self.waiting = Some((frames, now));
+        false
+    }
+}
+
 struct Engine {
     generation: u64,
     rx: Receiver<Cmd>,
@@ -238,6 +270,7 @@ struct Engine {
     shared: Arc<Shared>,
     status: Arc<Status>,
     output: Option<Output>,
+    watch: OutputWatch,
     converter: Option<AudioConverter>,
     track: Option<Track>,
     state: PlaybackState,
@@ -264,6 +297,7 @@ impl Engine {
             shared,
             status,
             output: None,
+            watch: OutputWatch::default(),
             converter: None,
             track: None,
             state: PlaybackState::Stopped,
@@ -285,6 +319,7 @@ impl Engine {
     fn set_state(&mut self, s: PlaybackState) {
         if self.state != s {
             self.state = s;
+            self.watch.waiting = None;
             *self.status.state.lock().unwrap() = Some(s);
             self.shared
                 .paused
@@ -328,6 +363,12 @@ impl Engine {
                 start_ms,
             } => {
                 self.generation = generation;
+                self.watch = OutputWatch::default();
+                // Android 重新解析当前路由，避免切换耳机后仍向失效设备写入。
+                #[cfg(target_os = "android")]
+                {
+                    self.output = None;
+                }
                 self.track = None;
                 self.flush_output();
                 self.set_state(PlaybackState::Loading);
@@ -370,6 +411,13 @@ impl Engine {
             }
             Cmd::Play => {
                 if self.track.is_some() {
+                    #[cfg(target_os = "android")]
+                    if self.state == PlaybackState::Paused {
+                        self.watch = OutputWatch::default();
+                        if let Err(e) = self.reopen_output() {
+                            return self.fail(e.to_string());
+                        }
+                    }
                     self.set_state(PlaybackState::Playing);
                 }
             }
@@ -396,15 +444,15 @@ impl Engine {
     fn fail(&mut self, msg: String) {
         tracing::warn!("player error: {msg}");
         self.track = None;
+        self.output = None;
         self.set_state(PlaybackState::Stopped);
         self.emit(PlayerEvent::Error(msg));
     }
 
     fn ensure_output(&mut self, rate: u32, channels: u16) -> Result<(), Error> {
-        let reuse = self
-            .output
-            .as_ref()
-            .is_some_and(|o| o.requested_rate == rate && o.requested_channels == channels);
+        let reuse = self.output.as_ref().is_some_and(|o| {
+            !o.failed() && o.requested_rate == rate && o.requested_channels == channels
+        });
         if !reuse {
             self.output = None;
             // 音频后端内部 panic（如安卓上缺 JNI 上下文）不能带走整个引擎线程，转成普通错误
@@ -425,6 +473,7 @@ impl Engine {
         // 进度计算必须按设备实际输出采样率（played_frames 以输出流帧率为准）
         self.status.rate.store(out.sample_rate, Ordering::Relaxed);
         self.shared.played_frames.store(0, Ordering::Relaxed);
+        self.watch.waiting = None;
         Ok(())
     }
 
@@ -436,13 +485,19 @@ impl Engine {
         if let Some(conv) = self.converter.as_mut() {
             conv.reset();
         }
-        let req = self.shared.flush_req.fetch_add(1, Ordering::AcqRel) + 1;
-        if self.output.is_some() && !self.shared.paused.load(Ordering::Relaxed) {
+        self.watch.waiting = None;
+        if self.output.is_some() {
+            let req = self.shared.flush_req.fetch_add(1, Ordering::AcqRel) + 1;
             let t0 = Instant::now();
             while self.shared.flush_ack.load(Ordering::Acquire) < req
                 && t0.elapsed() < Duration::from_millis(200)
             {
                 std::thread::sleep(Duration::from_millis(1));
+            }
+            if self.shared.flush_ack.load(Ordering::Acquire) < req {
+                // 旧流未确认清空时让下一次 pump 重建，避免把旧音频播到新曲目里。
+                self.output = None;
+                self.shared.flush_ack.store(req, Ordering::Release);
             }
         }
         self.shared.played_frames.store(0, Ordering::Relaxed);
@@ -484,7 +539,11 @@ impl Engine {
 
     fn seek(&mut self, ms: u64) {
         let Some(t) = self.track.as_mut() else { return };
-        let ms = ms.min(t.duration_ms.saturating_sub(500));
+        let ms = if t.duration_ms == 0 {
+            ms
+        } else {
+            ms.min(t.duration_ms.saturating_sub(500))
+        };
         let res = t.reader.seek(
             SeekMode::Accurate,
             SeekTo::Time {
@@ -528,8 +587,55 @@ impl Engine {
         }
     }
 
+    /// 重建默认输出设备和转换器，从上次已消费的位置继续解码。
+    ///
+    /// # Errors
+    /// 设备仍不可用时返回开流错误，调用方负责有限重试。
+    fn reopen_output(&mut self) -> Result<(), Error> {
+        let Some(t) = &self.track else { return Ok(()) };
+        let (rate, channels) = (t.sample_rate, t.channels);
+        self.output = None;
+        let pos = position_ms(&self.shared, &self.status);
+        self.ensure_output(rate, channels)?;
+        self.status.base_ms.store(pos, Ordering::Relaxed);
+        self.pending.clear();
+        self.pending_off = 0;
+        self.seek(pos);
+        Ok(())
+    }
+
+    /// 检查设备错误以及缓冲积压，最多连续重建三次。
+    ///
+    /// # Returns
+    /// 当前循环可继续写入时返回真。失败时报告错误并进入可重新播放的停止态。
+    fn output_ready(&mut self) -> bool {
+        let frames = self.shared.played_frames.load(Ordering::Relaxed);
+        if let Some(out) = &self.output {
+            if frames >= u64::from(out.sample_rate) * 5 {
+                self.watch.retries = 0;
+            }
+            if !out.failed() && !self.watch.stalled(frames, out.queued() > 0, Instant::now()) {
+                return true;
+            }
+        }
+        if self.watch.retries >= 3 {
+            self.fail("音频输出无响应，请重新点击播放".into());
+            return false;
+        }
+        self.watch.retries += 1;
+        tracing::warn!(attempt = self.watch.retries, "reopening audio output");
+        if let Err(e) = self.reopen_output() {
+            tracing::warn!("audio output recovery: {e}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        false
+    }
+
     /// 解码并喂给输出；输出满了就小睡，期间仍能及时响应命令
     fn pump(&mut self) {
+        if !self.output_ready() {
+            return;
+        }
         self.tick(false);
         if self.pending_off < self.pending.len() {
             let out = self.output.as_mut().expect("output exists while playing");
@@ -704,6 +810,19 @@ pub(crate) fn android_tls() -> rustls::ClientConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 只有连续积压才触发恢复，正常消费、暂停和空缓冲均重置计时。
+    #[test]
+    fn output_stall_requires_queued_frames() {
+        let mut watch = OutputWatch::default();
+        let t = Instant::now();
+        assert!(!watch.stalled(0, true, t));
+        assert!(!watch.stalled(1, true, t + Duration::from_secs(1)));
+        assert!(!watch.stalled(1, true, t + Duration::from_secs(2)));
+        assert!(watch.stalled(1, true, t + Duration::from_secs(3)));
+        assert!(!watch.stalled(1, false, t + Duration::from_secs(4)));
+        assert!(!watch.stalled(1, true, t + Duration::from_secs(10)));
+    }
 
     /// 加载失败的事件保留请求代次，不产生 Playing。
     #[test]

@@ -50,6 +50,14 @@ impl PlayHistory {
         self.songs.get(&song_id)
     }
 
+    /// 遍历本机记录，供心动模式发现未点红心的常听歌曲。
+    ///
+    /// # Returns
+    /// 借用歌曲编号和统计，不复制历史表。
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (u64, &SongPlayStats)> {
+        self.songs.iter().map(|(&id, stats)| (id, stats))
+    }
+
     /// 刷新时间和已知歌手，同时淘汰最早播放的歌曲。
     fn touch(&mut self, song: &Song, now_secs: u64) -> &mut SongPlayStats {
         self.affinities.take();

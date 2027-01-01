@@ -21,7 +21,7 @@ Stream<UiEvent> events() => RustLib.instance.api.crateApiPlaybackEvents();
 Future<PlayerSnapshot> snapshot() =>
     RustLib.instance.api.crateApiPlaybackSnapshot();
 
-/// 用一组歌（之前列表接口返回过的 id）替换队列并从 `index` 开始播放
+/// 用一组歌替换队列，空列表清空队列，-1 均衡随机，-2 按列表顺序播放，-3 完全随机
 Future<void> playSongs({required Int64List ids, required int index}) =>
     RustLib.instance.api.crateApiPlaybackPlaySongs(ids: ids, index: index);
 

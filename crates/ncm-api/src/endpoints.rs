@@ -179,6 +179,30 @@ impl Client {
         field(&v, &["playlist"])
     }
 
+    /// 读取心动模式需要的曲目编号，避免逐批加载整张歌单的歌曲详情。
+    ///
+    /// # Arguments
+    /// * `id` - 用户自建歌单的编号。
+    ///
+    /// # Returns
+    /// 服务端提供的曲目编号列表。
+    ///
+    /// # Errors
+    /// 请求失败或响应缺少曲目列表时返回接口错误。
+    pub async fn playlist_track_ids(&self, id: u64) -> Result<Vec<u64>> {
+        let v = self
+            .request(
+                "/api/v6/playlist/detail",
+                json!({ "id": id, "n": 1, "s": 0 }),
+                Crypto::Eapi,
+            )
+            .await?;
+        let tracks = v["playlist"]["trackIds"]
+            .as_array()
+            .ok_or_else(|| Error::Decode("missing playlist trackIds".into()))?;
+        Ok(tracks.iter().filter_map(|t| t["id"].as_u64()).collect())
+    }
+
     /// `playlist_detail` + `song_detail`：歌单信息与完整曲目。
     pub async fn playlist_detail(&self, id: u64) -> Result<PlaylistDetail> {
         let v = self

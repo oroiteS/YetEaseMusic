@@ -40,6 +40,8 @@ pub struct Output {
     pub sample_rate: u32,
     pub channels: u16,
     producer: Producer<f32>,
+    /// 仅属于本次开流，旧设备的延迟报错不会污染新流。
+    failed: Arc<AtomicBool>,
     _stream: cpal::Stream,
 }
 
@@ -107,6 +109,8 @@ impl Output {
         let (producer, mut consumer) = RingBuffer::<f32>::new(cap);
         let ch = channels as u64;
         let s = shared.clone();
+        let failed = Arc::new(AtomicBool::new(false));
+        let error_flag = failed.clone();
         let stream = device
             .build_output_stream::<f32, _, _>(
                 config,
@@ -137,7 +141,10 @@ impl Output {
                     data[n..].fill(0.0);
                     s.played_frames.fetch_add(n as u64 / ch, Ordering::Relaxed);
                 },
-                |e| tracing::warn!("audio output error: {e}"),
+                move |e| {
+                    error_flag.store(true, Ordering::Release);
+                    tracing::warn!("audio output error: {e}");
+                },
                 None,
             )
             .map_err(|e| Error::Output(e.to_string()))?;
@@ -148,8 +155,17 @@ impl Output {
             sample_rate,
             channels,
             producer,
+            failed,
             _stream: stream,
         })
+    }
+
+    /// 查询底层设备是否已报告错误。
+    ///
+    /// # Returns
+    /// 为真时必须丢弃这个输出流。
+    pub fn failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
     }
 
     /// 尽可能多地写入，返回写入的样本数（总是整帧）。

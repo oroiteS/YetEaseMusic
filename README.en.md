@@ -97,8 +97,9 @@ Protocol, playback, queue and cache live in a shared Rust core; the UI layer onl
 | Playlist, album and artist pages; click any artist or album name to jump there | ✅ |
 | Search songs / playlists / albums / artists with infinite scrolling | ✅ |
 | Like, heartbeat mode, create playlists, add songs to playlists | ✅ |
-| Play queue, play next, four play modes (with persistent history-aware smart shuffle) | ✅ |
-| Lightweight recommendation reranking (daily picks, multi-seed heartbeat mode, similar songs) | ✅ |
+| One saved queue with play-next and clear actions. Restarting restores the selection and order | ✅ |
+| Sequential, repeat all, repeat one, balanced shuffle (less-played tracks first), and random shuffle | ✅ |
+| Daily picks saved for the local calendar day. Heartbeat draws on frequent plays on this device, your own playlists and likes, keeping the queue hidden | ✅ |
 | Stream-while-downloading with a size-capped cache, Standard to Hi-Res quality | ✅ |
 | Word-by-word (karaoke) lyrics, translations, click to seek, similar songs | ✅ |
 | Desktop lyrics (transparent overlay, word-by-word fill, lockable) | ✅ |

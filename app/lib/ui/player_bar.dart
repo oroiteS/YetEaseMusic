@@ -5,6 +5,7 @@ import '../src/rust/api/playback.dart' as pb;
 import '../src/rust/api/types.dart';
 import '../state.dart';
 import '../theme.dart';
+import 'heartbeat_icon.dart';
 import 'pages/album_page.dart';
 import 'pages/settings_page.dart';
 import 'song_actions.dart';
@@ -55,14 +56,7 @@ class PlayerBar extends StatelessWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (!narrow) ...[
-                          ValueListenableBuilder(
-                            valueListenable: app.mode,
-                            builder: (context, m, _) =>
-                                IconBtn(playModeIcon(m), tooltip: playModeLabel(m), color: fg2, onTap: app.cycleMode),
-                          ),
-                          const SizedBox(width: 12),
-                        ],
+                        if (!narrow) ...[PlayModeButton(color: fg2), const SizedBox(width: 12)],
                         IconBtn(
                           Icons.skip_previous_rounded,
                           size: 26,
@@ -526,12 +520,51 @@ class _VolumeButton extends StatelessWidget {
   }
 }
 
-/// 播放栏与队列面板共用的模式图标。
+/// 播放栏与全屏播放页共用的模式按钮。
+class PlayModeButton extends StatelessWidget {
+  const PlayModeButton({super.key, required this.color, this.mobile = false});
+
+  final Color color;
+  final bool mobile;
+
+  /// 心动会话显示专属标识，其他队列可直接轮换播放模式。
+  @override
+  Widget build(BuildContext context) {
+    final app = AppState.I;
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.heartbeat, app.mode]),
+      builder: (context, _) {
+        if (app.heartbeat.value) {
+          return Tooltip(
+            message: '心动模式',
+            child: SizedBox.square(
+              dimension: mobile ? 44 : 36,
+              child: Center(
+                child: HeartbeatIcon(size: mobile ? 24 : 20, color: Tokens.accent),
+              ),
+            ),
+          );
+        }
+        return IconBtn(
+          playModeIcon(app.mode.value),
+          size: mobile ? 24 : 20,
+          box: mobile ? 44 : 36,
+          color: color,
+          tooltip: playModeLabel(app.mode.value),
+          onTap: app.cycleMode,
+        );
+      },
+    );
+  }
+}
+
+/// 根据播放模式返回对应的图标。
 IconData playModeIcon(PlayOrder m) => switch (m) {
   PlayOrder.sequential => Icons.trending_flat_rounded,
   PlayOrder.repeatAll => Icons.repeat_rounded,
   PlayOrder.repeatOne => Icons.repeat_one_rounded,
   PlayOrder.shuffle => Icons.shuffle_rounded,
+  PlayOrder.random => Icons.casino_outlined,
 };
 
 /// 播放栏与队列面板共用的模式名称。
@@ -539,7 +572,8 @@ String playModeLabel(PlayOrder m) => switch (m) {
   PlayOrder.sequential => '顺序播放',
   PlayOrder.repeatAll => '列表循环',
   PlayOrder.repeatOne => '单曲循环',
-  PlayOrder.shuffle => '随机播放',
+  PlayOrder.shuffle => '均衡随机',
+  PlayOrder.random => '完全随机',
 };
 
 class _PlayButton extends StatelessWidget {

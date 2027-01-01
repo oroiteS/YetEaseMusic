@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1022479998;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1022479996;
 
 // Section: executor
 
@@ -1138,6 +1138,7 @@ fn wire__crate__api__library__heartbeat_mode_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_liked_playlist_id = <i64>::sse_decode(&mut deserializer);
             let api_liked_ids = <Vec<i64>>::sse_decode(&mut deserializer);
+            let api_created_playlist_ids = <Vec<i64>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -1145,6 +1146,7 @@ fn wire__crate__api__library__heartbeat_mode_impl(
                         let output_ok = crate::api::library::heartbeat_mode(
                             api_liked_playlist_id,
                             api_liked_ids,
+                            api_created_playlist_ids,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -2013,7 +2015,7 @@ fn wire__crate__api__playback__resume_impl(
     rust_vec_len_: i32,
     data_len_: i32,
 ) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
             debug_name: "resume",
             port: Some(port_),
@@ -2030,12 +2032,13 @@ fn wire__crate__api__playback__resume_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             deserializer.end();
-            move |context| {
+            move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
-                    (move || {
-                        let output_ok = crate::api::playback::resume()?;
+                    (move || async move {
+                        let output_ok = crate::api::playback::resume().await?;
                         std::result::Result::Ok(output_ok)
-                    })(),
+                    })()
+                    .await,
                 )
             }
         },
@@ -2959,7 +2962,7 @@ fn wire__crate__api__playback__toggle_impl(
     rust_vec_len_: i32,
     data_len_: i32,
 ) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
             debug_name: "toggle",
             port: Some(port_),
@@ -2976,12 +2979,13 @@ fn wire__crate__api__playback__toggle_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             deserializer.end();
-            move |context| {
+            move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
-                    (move || {
-                        let output_ok = crate::api::playback::toggle()?;
+                    (move || async move {
+                        let output_ok = crate::api::playback::toggle().await?;
                         std::result::Result::Ok(output_ok)
-                    })(),
+                    })()
+                    .await,
                 )
             }
         },
@@ -3827,6 +3831,7 @@ impl SseDecode for crate::api::types::PlayOrder {
             1 => crate::api::types::PlayOrder::RepeatAll,
             2 => crate::api::types::PlayOrder::RepeatOne,
             3 => crate::api::types::PlayOrder::Shuffle,
+            4 => crate::api::types::PlayOrder::Random,
             _ => unreachable!("Invalid variant for PlayOrder: {}", inner),
         };
     }
@@ -3843,6 +3848,7 @@ impl SseDecode for crate::api::types::PlayerSnapshot {
         let mut var_current = <Option<crate::api::types::SongItem>>::sse_decode(deserializer);
         let mut var_queue = <Vec<crate::api::types::SongItem>>::sse_decode(deserializer);
         let mut var_queueIndex = <Option<i32>>::sse_decode(deserializer);
+        let mut var_heartbeat = <bool>::sse_decode(deserializer);
         return crate::api::types::PlayerSnapshot {
             state: var_state,
             position_ms: var_positionMs,
@@ -3852,6 +3858,7 @@ impl SseDecode for crate::api::types::PlayerSnapshot {
             current: var_current,
             queue: var_queue,
             queue_index: var_queueIndex,
+            heartbeat: var_heartbeat,
         };
     }
 }
@@ -4842,6 +4849,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::PlayOrder {
             Self::RepeatAll => 1.into_dart(),
             Self::RepeatOne => 2.into_dart(),
             Self::Shuffle => 3.into_dart(),
+            Self::Random => 4.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4866,6 +4874,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::PlayerSnapshot {
             self.current.into_into_dart().into_dart(),
             self.queue.into_into_dart().into_dart(),
             self.queue_index.into_into_dart().into_dart(),
+            self.heartbeat.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5747,6 +5756,7 @@ impl SseEncode for crate::api::types::PlayOrder {
                 crate::api::types::PlayOrder::RepeatAll => 1,
                 crate::api::types::PlayOrder::RepeatOne => 2,
                 crate::api::types::PlayOrder::Shuffle => 3,
+                crate::api::types::PlayOrder::Random => 4,
                 _ => {
                     unimplemented!("");
                 }
@@ -5767,6 +5777,7 @@ impl SseEncode for crate::api::types::PlayerSnapshot {
         <Option<crate::api::types::SongItem>>::sse_encode(self.current, serializer);
         <Vec<crate::api::types::SongItem>>::sse_encode(self.queue, serializer);
         <Option<i32>>::sse_encode(self.queue_index, serializer);
+        <bool>::sse_encode(self.heartbeat, serializer);
     }
 }
 

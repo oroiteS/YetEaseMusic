@@ -11,7 +11,10 @@ pub enum PlayMode {
     Sequential,
     RepeatAll,
     RepeatOne,
+    /// 按历史播放次数均衡调度。
     Shuffle,
+    /// 每次建队列时均匀随机排列。
+    Random,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -24,6 +27,12 @@ pub struct Queue {
     order: Vec<usize>,
     #[serde(default)]
     force_sequential: bool,
+    /// 心动模式只向界面暴露当前曲目。
+    #[serde(default)]
+    pub heartbeat: bool,
+    /// 续播所需的样本与当前队列同时替换、清空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sources: Option<crate::HeartbeatSources>,
 }
 
 /// 主歌手未知时不视为同一位歌手。
@@ -133,6 +142,9 @@ fn build_smart_shuffle_order(
             primary_artist(&songs[i])
         });
     }
+    // 同次数保留上面的冷却、权重和歌手分散顺序。即使每次只听一首，
+    // 重新进歌单也会先覆盖播放次数更少的曲目。
+    order[unheard_end..].sort_by_key(|&i| history.stats(songs[i].id).unwrap().play_count);
     order
 }
 
@@ -151,6 +163,8 @@ impl Queue {
         now_secs: u64,
     ) {
         self.force_sequential = false;
+        self.heartbeat = false;
+        self.sources = None;
         self.songs = songs;
         self.current = start
             .filter(|_| !self.songs.is_empty())
@@ -167,6 +181,35 @@ impl Queue {
         self.order = (0..self.songs.len()).collect();
         self.current = self.order.first().copied();
         self.force_sequential = true;
+        self.heartbeat = false;
+        self.sources = None;
+    }
+
+    /// 追加新的推荐并丢弃本次心动会话已出现的歌曲。
+    ///
+    /// # Arguments
+    /// * `songs` - 按推荐顺序排列的候选。
+    pub(crate) fn extend_heartbeat(&mut self, songs: Vec<Song>) {
+        let mut seen: std::collections::HashSet<_> = self.songs.iter().map(|s| s.id).collect();
+        self.songs
+            .extend(songs.into_iter().filter(|s| seen.insert(s.id)));
+        self.order.extend(self.order.len()..self.songs.len());
+    }
+
+    /// 读取持久化快照后检查下标及播放顺序是否构成完整排列。
+    ///
+    /// # Returns
+    /// 可以安全地选曲、插播和推进时返回 true。
+    pub(crate) fn valid(&self) -> bool {
+        let n = self.songs.len();
+        let mut seen = vec![false; n];
+        self.current.is_none_or(|i| i < n)
+            && self.order.len() == n
+            && self
+                .order
+                .iter()
+                .all(|&i| i < n && !std::mem::replace(&mut seen[i], true))
+            && (!self.heartbeat || (self.force_sequential && self.current.is_some()))
     }
 
     pub fn current_song(&self) -> Option<&Song> {
@@ -180,7 +223,9 @@ impl Queue {
 
     /// 仅在模式真正变化时重排，调节音量等设置不干扰随机顺序。
     pub fn set_mode_with_history(&mut self, mode: PlayMode, history: &PlayHistory, now_secs: u64) {
-        if self.mode != mode || self.force_sequential {
+        if self.heartbeat {
+            self.mode = mode;
+        } else if self.mode != mode || self.force_sequential {
             self.force_sequential = false;
             self.mode = mode;
             self.rebuild_order(history, now_secs);
@@ -191,6 +236,13 @@ impl Queue {
     fn rebuild_order(&mut self, history: &PlayHistory, now_secs: u64) {
         self.order = if self.mode == PlayMode::Shuffle {
             build_smart_shuffle_order(&self.songs, self.current, history, now_secs)
+        } else if self.mode == PlayMode::Random {
+            let mut indices: Vec<_> = (0..self.songs.len()).collect();
+            if let Some(i) = self.current {
+                indices.swap(0, i);
+            }
+            indices[usize::from(self.current.is_some())..].shuffle(&mut rand::rng());
+            indices
         } else {
             (0..self.songs.len()).collect()
         };
@@ -255,7 +307,7 @@ impl Queue {
         match self.mode {
             PlayMode::RepeatOne => self.current,
             PlayMode::Sequential => self.step(true, false),
-            PlayMode::RepeatAll | PlayMode::Shuffle => self.step(true, true),
+            PlayMode::RepeatAll | PlayMode::Shuffle | PlayMode::Random => self.step(true, true),
         }
     }
 
@@ -264,11 +316,11 @@ impl Queue {
         if self.current.is_none() {
             return self.order.first().copied();
         }
-        self.step(true, true)
+        self.step(true, !self.heartbeat)
     }
 
     pub fn prev(&self) -> Option<usize> {
-        self.step(false, true)
+        self.step(false, !self.heartbeat)
     }
 }
 
@@ -345,6 +397,36 @@ mod tests {
         );
     }
 
+    /// 每次只听一首便切走，多轮后每首曲目的播放次数仍相同。
+    #[test]
+    fn repeated_short_sessions_balance_counts() {
+        let mut h = PlayHistory::default();
+        let list = songs(4);
+        for now in 1..=20 {
+            let order = build_smart_shuffle_order(&list, None, &h, now);
+            h.record_play(&list[order[0]], now);
+            if now % 4 == 0 {
+                assert!(
+                    list.iter()
+                        .all(|s| u64::from(h.stats(s.id).unwrap().play_count) == now / 4)
+                );
+            }
+        }
+    }
+
+    /// 完全随机也固定明确点选的首曲，剩余曲目恰好出现一次。
+    #[test]
+    fn random_is_a_permutation() {
+        let mut q = Queue::default();
+        q.set_mode(PlayMode::Random);
+        q.replace(songs(12), 6);
+        assert_eq!(q.order[0], 6);
+        assert!(q.valid());
+        q.replace_with_history(songs(12), None, &PlayHistory::default(), 0);
+        assert_eq!(q.current, Some(q.order[0]));
+        assert!(q.valid());
+    }
+
     /// 直接验证权重的单调性与冷却边界，避免概率性测试失败。
     #[test]
     fn full_cycle_respects_recency_frequency_and_skips() {
@@ -363,12 +445,12 @@ mod tests {
         history.record_skip(&list[0], DAY);
         assert!(twice > weight(&history, 1));
         let order = build_smart_shuffle_order(&list, None, &history, now);
-        assert_eq!(order[8..], [8, 9]);
+        assert_eq!(order[7..], [8, 9, 0]);
         for (i, song) in list[6..].iter().enumerate() {
             history.record_play(song, now - 600 + 100 * i as u64);
         }
         let order = build_smart_shuffle_order(&list, None, &history, now);
-        assert_eq!(order[6..], [6, 7, 8, 9]);
+        assert_eq!(order[5..], [0, 6, 7, 8, 9]);
     }
 
     /// 在分层内部错开歌手，保留明确点选的首曲及冷却区。

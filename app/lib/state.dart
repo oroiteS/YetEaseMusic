@@ -27,6 +27,9 @@ class AppState {
   final buffered = ValueNotifier(0.0);
   final current = ValueNotifier<SongItem?>(null);
   final queue = ValueNotifier<List<SongItem>>(const []);
+  final heartbeat = ValueNotifier(false);
+  final startingHeartbeat = ValueNotifier(false);
+  int _snapshotVersion = 0;
   final queueIndex = ValueNotifier<int?>(null);
   final mode = ValueNotifier(PlayOrder.sequential);
   final volume = ValueNotifier(0.8);
@@ -97,7 +100,8 @@ class AppState {
 
   Future<void> start() async {
     pb.events().listen(_onEvent);
-    await _syncSnapshot();
+    await _syncSnapshot(initial: true);
+    _loadCounts(current.value);
     _applySettings(await pb.getSettings());
     await refreshAccount();
   }
@@ -117,6 +121,7 @@ class AppState {
         _loadCounts(field0);
         position.value = 0;
         duration.value = field0?.durationMs ?? 0;
+        buffered.value = 0;
         _syncSnapshot();
       case UiEvent_QueueChanged():
         _syncSnapshot();
@@ -180,29 +185,41 @@ class AppState {
         .catchError((_) {});
   }
 
-  Future<void> _syncSnapshot() async {
+  /// 丢弃过期快照，启动后由实时事件更新播放状态和进度。
+  Future<void> _syncSnapshot({bool initial = false}) async {
+    final version = ++_snapshotVersion;
     final s = await pb.snapshot();
-    playerState.value = s.state;
+    if (version != _snapshotVersion) return;
+    if (initial) {
+      playerState.value = s.state;
+      position.value = s.positionMs;
+      duration.value = s.durationMs > 0 ? s.durationMs : s.current?.durationMs ?? 0;
+    }
+    heartbeat.value = s.heartbeat;
     current.value = s.current;
     queue.value = s.queue;
     queueIndex.value = s.queueIndex;
     mode.value = s.mode;
     volume.value = s.volume;
-    if (s.durationMs > 0) duration.value = s.durationMs;
   }
 
   Future<void> refreshAccount() async {
     try {
       final a = await lib.account();
-      account.value = a;
-      if (a == null) {
+      if (account.value?.userId != a?.userId || a == null) {
         myPlaylists.value = const [];
         likedIds.value = const {};
-        return;
       }
-      final results = await Future.wait([lib.userPlaylists(userId: a.userId), lib.likedSongIds(userId: a.userId)]);
-      myPlaylists.value = results[0] as List<PlaylistItem>;
-      likedIds.value = (results[1] as Int64List).inner.toSet();
+      account.value = a;
+      if (a == null) return;
+      await Future.wait([
+        lib.userPlaylists(userId: a.userId).then((lists) {
+          if (account.value?.userId == a.userId) myPlaylists.value = lists;
+        }),
+        lib.likedSongIds(userId: a.userId).then((ids) {
+          if (account.value?.userId == a.userId) likedIds.value = ids.inner.toSet();
+        }),
+      ]);
     } catch (e) {
       debugPrint('refreshAccount: $e');
     }
@@ -220,12 +237,43 @@ class AppState {
     await pb.playSongs(ids: Int64List.fromList(songs.map((s) => s.id).toList()), index: index);
   }
 
-  /// 负下标让核心按播放历史选择首曲，并切换到随机模式。
-  Future<void> playShuffled(List<SongItem> songs) async {
-    if (songs.isEmpty) return;
-    mode.value = PlayOrder.shuffle;
+  /// 清掉唯一队列及其持久化快照，停止播放。
+  Future<void> clearQueue() async {
+    await pb.playSongs(ids: Int64List.fromList([]), index: 0);
+    nowPlayingOpen.value = false;
+    await _syncSnapshot();
+  }
+
+  /// 从首页或侧栏直接启动心动推荐，合并连续点击。
+  Future<void> startHeartbeat() async {
+    if (startingHeartbeat.value) return;
+    startingHeartbeat.value = true;
     try {
-      await playSongs(songs, -1);
+      final liked = myPlaylists.value.where((p) => p.specialType == 5).firstOrNull;
+      final userId = account.value?.userId;
+      final created = myPlaylists.value.where(
+        (p) => p.creatorId == userId && !p.subscribed && p.specialType == 0 && p.trackCount > 0,
+      );
+      await lib.heartbeatMode(
+        likedPlaylistId: liked?.id ?? 0,
+        likedIds: Int64List.fromList(likedIds.value.toList()),
+        createdPlaylistIds: Int64List.fromList(created.map((p) => p.id).toList()),
+      );
+      await _syncSnapshot();
+      if (heartbeat.value) nowPlayingOpen.value = true;
+    } catch (e) {
+      notify('心动模式开启失败：${friendlyError(e)}');
+    } finally {
+      startingHeartbeat.value = false;
+    }
+  }
+
+  /// 对整张列表应用均衡或完全随机调度，由核心选出首曲。
+  Future<void> playShuffled(List<SongItem> songs, {bool random = false}) async {
+    if (songs.isEmpty) return;
+    mode.value = random ? PlayOrder.random : PlayOrder.shuffle;
+    try {
+      await playSongs(songs, random ? -3 : -1);
     } catch (_) {
       await _syncSnapshot();
       rethrow;
@@ -236,8 +284,11 @@ class AppState {
   Future<void> playOrdered(List<SongItem> songs) => playSongs(songs, -2);
 
   /// 播放整张列表时沿用当前播放模式。
-  Future<void> playAll(List<SongItem> songs) =>
-      mode.value == PlayOrder.shuffle ? playShuffled(songs) : playSongs(songs, 0);
+  Future<void> playAll(List<SongItem> songs) => switch (mode.value) {
+    PlayOrder.shuffle => playShuffled(songs),
+    PlayOrder.random => playShuffled(songs, random: true),
+    _ => playSongs(songs, 0),
+  };
 
   Future<void> toggleLike(SongItem s) async {
     if (account.value == null) {
@@ -256,7 +307,11 @@ class AppState {
   }
 
   void cycleMode() {
-    const order = [PlayOrder.sequential, PlayOrder.repeatAll, PlayOrder.repeatOne, PlayOrder.shuffle];
+    if (heartbeat.value) {
+      notify('心动模式按推荐顺序播放，点播其他歌曲即可退出');
+      return;
+    }
+    const order = PlayOrder.values;
     final m = order[(order.indexOf(mode.value) + 1) % order.length];
     mode.value = m;
     pb.setMode(mode: m);

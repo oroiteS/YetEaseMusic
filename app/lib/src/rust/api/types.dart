@@ -545,7 +545,7 @@ class LyricWordItem {
           text == other.text;
 }
 
-enum PlayOrder { sequential, repeatAll, repeatOne, shuffle }
+enum PlayOrder { sequential, repeatAll, repeatOne, shuffle, random }
 
 /// 播放器全量快照（UI 启动或重连时用）
 class PlayerSnapshot {
@@ -557,6 +557,7 @@ class PlayerSnapshot {
   final SongItem? current;
   final List<SongItem> queue;
   final int? queueIndex;
+  final bool heartbeat;
 
   const PlayerSnapshot({
     required this.state,
@@ -567,6 +568,7 @@ class PlayerSnapshot {
     this.current,
     required this.queue,
     this.queueIndex,
+    required this.heartbeat,
   });
 
   @override
@@ -578,7 +580,8 @@ class PlayerSnapshot {
       mode.hashCode ^
       current.hashCode ^
       queue.hashCode ^
-      queueIndex.hashCode;
+      queueIndex.hashCode ^
+      heartbeat.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -592,7 +595,8 @@ class PlayerSnapshot {
           mode == other.mode &&
           current == other.current &&
           queue == other.queue &&
-          queueIndex == other.queueIndex;
+          queueIndex == other.queueIndex &&
+          heartbeat == other.heartbeat;
 }
 
 enum PlayerState { stopped, loading, playing, paused }

@@ -1,4 +1,4 @@
-//! 队列、请求代次和计时由同一把锁保护；网络请求和磁盘写入不占用播放锁。
+//! 队列、请求代次和计时由同一把锁保护，网络请求在锁外执行。
 
 use crate::{
     Core, CoreEvent, PlayMode, Queue,
@@ -68,6 +68,29 @@ impl Core {
         self.playback.lock().unwrap().play_gen
     }
 
+    /// 恢复暂停，或在重启、结束、报错后从队列重新加载当前曲目。
+    pub async fn resume(&self) {
+        let request = {
+            let mut p = self.playback.lock().unwrap();
+            if self.player.state() != PlaybackState::Stopped {
+                self.player.play();
+                return;
+            }
+            let index = p.queue.current.or_else(|| p.queue.next());
+            self.select(&mut p, index)
+        };
+        self.start(request).await;
+    }
+
+    /// 统一界面和系统媒体键的播放、暂停行为。
+    pub async fn toggle(&self) {
+        if self.player.state() == PlaybackState::Playing {
+            self.player.pause();
+        } else {
+            self.resume().await;
+        }
+    }
+
     /// 用一组歌替换队列并从指定曲目开始。
     pub async fn play_list(&self, songs: Vec<Song>, index: usize) {
         let request = self.replace_list(songs, Some(index));
@@ -75,15 +98,26 @@ impl Core {
     }
 
     /// 切换随机模式并选取首曲，整个过程与并发的设置更新互斥。
-    pub async fn play_list_shuffled(&self, songs: Vec<Song>) {
+    ///
+    /// # Arguments
+    /// * `songs` - 要播放的完整列表。
+    /// * `random` - 为真时完全随机，否则按播放次数均衡调度。
+    pub async fn play_list_shuffled(&self, songs: Vec<Song>, random: bool) {
+        let mode = if random {
+            PlayMode::Random
+        } else {
+            PlayMode::Shuffle
+        };
         let request = {
             let mut settings = self.settings.lock().unwrap();
-            if settings.play_mode != PlayMode::Shuffle {
-                settings.play_mode = PlayMode::Shuffle;
+            if settings.play_mode != mode {
+                settings.play_mode = mode;
                 self.save_settings(&settings);
                 self.emit(CoreEvent::SettingsChanged);
             }
-            self.replace_list(songs, None)
+            let mut p = self.playback.lock().unwrap();
+            p.queue.mode = mode;
+            self.replace_locked(&mut p, songs, None)
         };
         self.start(request).await;
     }
@@ -91,13 +125,29 @@ impl Core {
     /// 替换和选择首曲共享一次加锁，避免旧队列的结束事件误推进新队列。
     fn replace_list(&self, songs: Vec<Song>, start: Option<usize>) -> Option<Request> {
         let mut p = self.playback.lock().unwrap();
-        if start.is_none() {
-            p.queue.mode = PlayMode::Shuffle;
-        }
+        self.replace_locked(&mut p, songs, start)
+    }
+
+    /// 在持有播放锁时应用队列替换，空列表同时停止输出。
+    ///
+    /// # Arguments
+    /// * `p` - 受锁保护的播放状态。
+    /// * `songs` - 新队列。
+    /// * `start` - 指定的首曲，随机播放时由调度器选择。
+    ///
+    /// # Returns
+    /// 新首曲的加载请求，空队列返回 None。
+    fn replace_locked(
+        &self,
+        p: &mut Playback,
+        songs: Vec<Song>,
+        start: Option<usize>,
+    ) -> Option<Request> {
         self.with_history(|h, now| p.queue.replace_with_history(songs, start, h, now));
         self.emit(CoreEvent::QueueChanged);
         let index = p.queue.current;
         if index.is_none() {
+            self.save_queue(&p.queue);
             p.play_gen += 1;
             p.clock = ListenClock::default();
             self.player.stop();
@@ -106,23 +156,35 @@ impl Core {
             )));
             self.emit(CoreEvent::TrackChanged(None));
         }
-        self.select(&mut p, index)
+        self.select(p, index)
     }
 
     /// 播客和推荐队列按已有次序播放，不修改全局播放模式。
     pub async fn play_list_ordered(&self, songs: Vec<Song>) {
-        self.play_list_ordered_if_current(songs, self.play_gen())
+        self.play_list_ordered_if_current(songs, self.play_gen(), None)
             .await;
     }
 
     /// 在同一临界区检查请求代次并替换队列，防止网络返回抢走新选择。
-    pub async fn play_list_ordered_if_current(&self, songs: Vec<Song>, generation: u64) {
+    ///
+    /// # Arguments
+    /// * `songs` - 推荐或节目列表。
+    /// * `generation` - 发起请求时的播放代次。
+    /// * `sources` - 心动模式的推荐样本，普通节目列表传入 None。
+    pub async fn play_list_ordered_if_current(
+        &self,
+        songs: Vec<Song>,
+        generation: u64,
+        sources: Option<crate::HeartbeatSources>,
+    ) {
         let request = {
             let mut p = self.playback.lock().unwrap();
             if p.play_gen != generation || songs.is_empty() {
                 return;
             }
             p.queue.replace_ordered(songs);
+            p.queue.heartbeat = sources.is_some();
+            p.queue.sources = sources;
             self.emit(CoreEvent::QueueChanged);
             self.select(&mut p, Some(0))
         };
@@ -131,13 +193,15 @@ impl Core {
 
     /// 插播不影响当前曲目的代次。
     pub fn enqueue_next(&self, song: Song) {
-        self.playback.lock().unwrap().queue.play_next(song);
+        let mut p = self.playback.lock().unwrap();
+        p.queue.play_next(song);
+        self.save_queue(&p.queue);
         self.emit(CoreEvent::QueueChanged);
     }
 
     /// 只统计用户主动切歌，自动重试不走此路径。
     pub async fn next(&self) {
-        let request = {
+        let (request, refill) = {
             let mut p = self.playback.lock().unwrap();
             if let Some(song) = p.queue.current_song()
                 && p.clock.quick_skip(song, Instant::now())
@@ -145,20 +209,61 @@ impl Core {
                 self.record_history(song, Action::Skip);
             }
             let next = p.queue.next();
-            self.select(&mut p, next)
+            let refill = (next.is_none() && p.queue.heartbeat).then_some(p.play_gen);
+            (self.select(&mut p, next), refill)
+        };
+        if let Some(generation) = refill {
+            self.continue_heartbeat(generation).await;
+        } else {
+            self.start(request).await;
+        }
+    }
+
+    /// 续播重新抽取常听和歌单种子，并结合末曲，切歌后丢弃过期请求。
+    ///
+    /// # Arguments
+    /// * `generation` - 抵达队尾时的代次，后续切歌或清空会让请求失效。
+    async fn continue_heartbeat(&self, generation: u64) {
+        let sources = {
+            let p = self.playback.lock().unwrap();
+            if p.play_gen != generation || !p.queue.heartbeat {
+                return;
+            }
+            p.queue.sources.clone().unwrap_or_default()
+        };
+        let songs = self
+            .heartbeat_batch(&sources, true)
+            .await
+            .unwrap_or_default();
+        let request = {
+            let mut p = self.playback.lock().unwrap();
+            if p.play_gen != generation || !p.queue.heartbeat {
+                return;
+            }
+            p.queue.extend_heartbeat(songs);
+            let Some(next) = p.queue.next() else {
+                self.emit(CoreEvent::Notice(
+                    "暂时没有新的心动推荐，可点击下一首重试".into(),
+                ));
+                return;
+            };
+            self.select(&mut p, Some(next))
         };
         self.start(request).await;
     }
 
-    /// 已播放超过三秒时回到开头。
+    /// 普通模式播放超过三秒时回到开头，心动模式直接回上一首。
     pub async fn prev(&self) {
         let request = {
             let mut p = self.playback.lock().unwrap();
-            if p.clock.started && self.player.position_ms() > 3000 {
+            if !p.queue.heartbeat && p.clock.started && self.player.position_ms() > 3000 {
                 self.player.seek(0);
                 return;
             }
             let prev = p.queue.prev();
+            if prev.is_none() && p.queue.heartbeat {
+                self.player.seek(0);
+            }
             self.select(&mut p, prev)
         };
         self.start(request).await;
@@ -174,6 +279,7 @@ impl Core {
     fn select(&self, p: &mut Playback, index: Option<usize>) -> Option<Request> {
         let song = p.queue.songs.get(index?)?.clone();
         p.queue.current = index;
+        self.save_queue(&p.queue);
         p.play_gen += 1;
         p.clock = ListenClock::default();
         p.last_position = None;
@@ -237,6 +343,9 @@ impl Core {
         if let Some(path) = self.local_path(song.id) {
             return Ok((Source::File(path), false));
         }
+        if crate::library::is_local(song.id) {
+            return Err("找不到本地文件".into());
+        }
         let quality = self.settings.lock().unwrap().quality;
         let url = self
             .api
@@ -277,6 +386,7 @@ impl Core {
         let now = Instant::now();
         let mut sync = false;
         let mut next = None;
+        let mut refill = false;
         match &tagged.event {
             PlayerEvent::State(state) => {
                 if p.clock.state(*state, now)
@@ -301,6 +411,7 @@ impl Core {
                     self.record_history(song, Action::Complete);
                 }
                 next = p.queue.after_end();
+                refill = next.is_none() && p.queue.heartbeat;
             }
             PlayerEvent::Error(_) => p.clock.ended = true,
             PlayerEvent::Loaded { .. } => {}
@@ -311,7 +422,10 @@ impl Core {
         if sync {
             self.media_playback();
         }
-        if request.is_some() {
+        if refill {
+            let core = self.clone();
+            tokio::spawn(async move { core.continue_heartbeat(tagged.generation).await });
+        } else if request.is_some() {
             let core = self.clone();
             tokio::spawn(async move { core.start(request).await });
         }
@@ -346,6 +460,76 @@ mod tests {
                 .insert(s.id, dir.join("missing.wav"));
         }
         (c, songs)
+    }
+
+    /// 模拟连续重启和替换，确认只保留当前队列、随机顺序及关联的本地路径。
+    #[tokio::test]
+    async fn restart_restores_one_queue_without_autoplay() {
+        let (c, songs) = fixture();
+        let paths = c.paths.clone();
+        c.replace_list(songs.clone(), Some(1));
+        c.update_settings(|s| s.play_mode = PlayMode::Random);
+        c.enqueue_next(songs[0].clone());
+        let before = c.queue();
+        drop(c);
+        let restored = Core::new(paths.clone()).unwrap();
+        assert_eq!(restored.player.state(), PlaybackState::Stopped);
+        assert_eq!(restored.queue().current, before.current);
+        assert_eq!(restored.queue().next(), before.next());
+        assert_eq!(restored.queue().songs, before.songs);
+        assert_eq!(
+            restored.local_path(songs[0].id),
+            Some(paths.data_dir.join("missing.wav"))
+        );
+        restored.replace_list(vec![songs[2].clone()], Some(0));
+        drop(restored);
+        let replaced = Core::new(paths.clone()).unwrap();
+        assert_eq!(replaced.queue().songs, [songs[2].clone()]);
+        assert_eq!(replaced.local_path(songs[0].id), None);
+        replaced.play_list(Vec::new(), 0).await;
+        assert!(!paths.data_dir.join("queue.json").exists());
+        drop(replaced);
+        let cleared = Core::new(paths.clone()).unwrap();
+        assert!(cleared.current_song().is_none());
+        assert!(cleared.queue().songs.is_empty());
+        drop(cleared);
+        std::fs::remove_dir_all(paths.data_dir).unwrap();
+    }
+
+    /// 心动模式保留已听路径和边界，普通点播替换后不再隐藏。
+    #[tokio::test]
+    async fn heartbeat_survives_restart_and_exits_on_replace() {
+        let (c, songs) = fixture();
+        let paths = c.paths.clone();
+        c.play_list_ordered_if_current(songs.clone(), c.play_gen(), Some(Default::default()))
+            .await;
+        assert_eq!(c.queue().prev(), None);
+        c.next().await;
+        drop(c);
+        let restored = Core::new(paths.clone()).unwrap();
+        assert!(restored.queue().heartbeat);
+        assert!(restored.queue().sources.is_some());
+        assert_eq!(restored.queue().current, Some(1));
+        restored.prev().await;
+        assert_eq!(restored.current_song(), Some(songs[0].clone()));
+        let mut queue = restored.queue();
+        queue.current = Some(2);
+        assert_eq!(queue.next(), None);
+        queue.extend_heartbeat(vec![
+            songs[0].clone(),
+            Song {
+                id: 100,
+                ..Default::default()
+            },
+        ]);
+        assert_eq!(queue.next(), Some(3));
+        assert_eq!(queue.songs.len(), 4);
+        assert!(queue.valid());
+        restored.replace_list(songs, Some(1));
+        assert!(!restored.queue().heartbeat);
+        assert!(restored.queue().sources.is_none());
+        drop(restored);
+        std::fs::remove_dir_all(paths.data_dir).unwrap();
     }
 
     /// 丢弃旧进度和结束事件；加载、暂停后恢复不重复累计播放。
@@ -438,7 +622,7 @@ mod tests {
             let old = c.play_gen();
             c.play_list_ordered(songs.clone()).await;
             c.update_settings(|s| s.volume = 0.3);
-            c.play_list_ordered_if_current(vec![songs[2].clone()], old)
+            c.play_list_ordered_if_current(vec![songs[2].clone()], old, Some(Default::default()))
                 .await;
             c.play_list_ordered(vec![]).await;
             let mut queue = c.queue();

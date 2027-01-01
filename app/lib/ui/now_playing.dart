@@ -379,17 +379,7 @@ class _MobilePlayerControls extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              ValueListenableBuilder(
-                valueListenable: app.mode,
-                builder: (context, m, _) => IconBtn(
-                  playModeIcon(m),
-                  size: 24,
-                  box: 44,
-                  color: Colors.white70,
-                  tooltip: playModeLabel(m),
-                  onTap: app.cycleMode,
-                ),
-              ),
+              const PlayModeButton(color: Colors.white70, mobile: true),
               IconBtn(
                 Icons.skip_previous_rounded,
                 size: 36,

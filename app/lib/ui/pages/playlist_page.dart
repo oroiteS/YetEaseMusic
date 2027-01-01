@@ -132,9 +132,14 @@ class _Header extends StatelessWidget {
         onTap: d.tracks.isEmpty ? null : () => AppState.I.playAll(d.tracks),
       ),
       PillButton(
-        label: '随机播放',
+        label: '均衡随机',
         icon: Icons.shuffle_rounded,
         onTap: d.tracks.isEmpty ? null : () => AppState.I.playShuffled(d.tracks),
+      ),
+      PillButton(
+        label: '完全随机',
+        icon: Icons.casino_outlined,
+        onTap: d.tracks.isEmpty ? null : () => AppState.I.playShuffled(d.tracks, random: true),
       ),
       PillButton(
         label: '下载全部',

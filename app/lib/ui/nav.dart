@@ -1,6 +1,39 @@
 import 'package:flutter/material.dart';
 
-/// 内容区的嵌套导航。侧边栏切换会清空栈，页面内跳转（歌单、搜索）压栈，返回键出栈。
+/// 统一系统返回和内容区导航，抽屉、播放页优先于内容页关闭。
+class AppBackScope extends StatelessWidget {
+  const AppBackScope({super.key, required this.scaffold, required this.playerOpen, required this.child});
+
+  final GlobalKey<ScaffoldState> scaffold;
+  final ValueNotifier<bool> playerOpen;
+  final Widget child;
+
+  /// 按可见层级处理一次返回，根页面交给系统处理。
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([Nav.canPop, playerOpen]),
+    child: child,
+    builder: (context, child) => PopScope<void>(
+      canPop: !playerOpen.value && !Nav.canPop.value,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final state = scaffold.currentState;
+        if (state != null && state.isEndDrawerOpen) {
+          state.closeEndDrawer();
+        } else if (state != null && state.isDrawerOpen) {
+          state.closeDrawer();
+        } else if (playerOpen.value) {
+          playerOpen.value = false;
+        } else {
+          Nav.back();
+        }
+      },
+      child: child!,
+    ),
+  );
+}
+
+/// 侧栏和页面内的入口都保留访问路径，顶栏和系统返回共用此栈。
 class Nav {
   static final key = GlobalKey<NavigatorState>();
   static final location = ValueNotifier<String>('home');
@@ -23,7 +56,7 @@ class Nav {
     ),
   );
 
-  /// 侧边栏入口：替换整个栈
+  /// 仅供演示流程重置导航栈。
   static void root(String name, Widget page) {
     key.currentState?.pushAndRemoveUntil(_route(name, page), (_) => false);
   }

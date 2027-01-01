@@ -1,5 +1,7 @@
 //! 业务核心：把协议层、播放器、队列和本地存储粘在一起。各端（Flutter / CLI）共用这一层。
 
+mod daily;
+mod heartbeat;
 pub mod history;
 pub mod images;
 pub mod library;
@@ -9,6 +11,7 @@ pub mod lyrics;
 pub mod media;
 mod playback;
 pub mod queue;
+mod queue_store;
 pub mod recommend;
 #[cfg(not(target_os = "android"))]
 pub mod tray;
@@ -24,6 +27,7 @@ use ncm_player::{Player, PlayerEvent};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
+pub use heartbeat::HeartbeatSources;
 pub use history::PlayHistory;
 pub use lyrics::LyricLine;
 pub use ncm_api;
@@ -176,6 +180,7 @@ pub struct Core {
     paths: Paths,
     settings: Mutex<Settings>,
     playback: Mutex<playback::Playback>,
+    daily_lock: tokio::sync::Mutex<()>,
     history_writer: history::HistoryWriter,
     history: Mutex<PlayHistory>,
     events: broadcast::Sender<CoreEvent>,
@@ -225,17 +230,24 @@ impl Core {
         player.set_volume(settings.volume);
         let (events, _) = broadcast::channel(256);
         let mut playback = playback::Playback::default();
-        playback.queue.set_mode(settings.play_mode);
+        let saved = paths.restore_queue();
+        playback.queue = saved.queue;
+        if playback.queue.mode != settings.play_mode {
+            playback
+                .queue
+                .set_mode_with_history(settings.play_mode, &history, history::now_secs());
+        }
         let core = Arc::new(Self {
             api,
             player,
             paths,
             settings: Mutex::new(settings),
             playback: Mutex::new(playback),
+            daily_lock: Default::default(),
             history_writer,
             history: Mutex::new(history),
             events,
-            local: Mutex::new(Default::default()),
+            local: Mutex::new(saved.local),
             downloads: Mutex::new(Default::default()),
             downloading: Mutex::new(Default::default()),
             #[cfg(not(target_os = "android"))]
@@ -323,6 +335,7 @@ impl Core {
             self.with_history(|history, now| {
                 p.queue.set_mode_with_history(s.play_mode, history, now)
             });
+            self.save_queue(&p.queue);
         }
         self.api.set_real_ip(s.use_cn_ip.then(|| s.cn_ip.clone()));
         self.player.set_volume(s.volume);
@@ -368,12 +381,6 @@ impl Core {
         let r = self.api.logout().await;
         self.save_session();
         r.map_err(Into::into)
-    }
-
-    /// 命令行和图形客户端使用同一套每日推荐排序。
-    pub async fn daily_songs_reranked(&self) -> Result<Vec<Song>> {
-        let songs = self.api.daily_songs().await?;
-        Ok(self.with_history(|h, now| recommend::rerank_daily_songs(songs, h, now)))
     }
 
     /// 本地文件或已下载文件的路径
@@ -611,9 +618,9 @@ impl Core {
         use media::MediaAction::*;
         let p = &self.player;
         match a {
-            Play => p.play(),
+            Play => self.resume().await,
             Pause => p.pause(),
-            Toggle => p.toggle(),
+            Toggle => self.toggle().await,
             Next => self.next().await,
             Previous => self.prev().await,
             Stop => p.pause(),

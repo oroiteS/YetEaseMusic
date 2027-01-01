@@ -73,7 +73,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1022479998;
+  int get rustContentHash => -1022479996;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -164,6 +164,7 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiLibraryHeartbeatMode({
     required PlatformInt64 likedPlaylistId,
     required Int64List likedIds,
+    required Int64List createdPlaylistIds,
   });
 
   Future<Uint8List> crateApiLibraryImageBytes({required String url});
@@ -1225,6 +1226,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<void> crateApiLibraryHeartbeatMode({
     required PlatformInt64 likedPlaylistId,
     required Int64List likedIds,
+    required Int64List createdPlaylistIds,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1232,6 +1234,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_i_64(likedPlaylistId, serializer);
           sse_encode_list_prim_i_64_strict(likedIds, serializer);
+          sse_encode_list_prim_i_64_strict(createdPlaylistIds, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1244,7 +1247,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiLibraryHeartbeatModeConstMeta,
-        argValues: [likedPlaylistId, likedIds],
+        argValues: [likedPlaylistId, likedIds, createdPlaylistIds],
         apiImpl: this,
       ),
     );
@@ -1253,7 +1256,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiLibraryHeartbeatModeConstMeta =>
       const TaskConstMeta(
         debugName: "heartbeat_mode",
-        argNames: ["likedPlaylistId", "likedIds"],
+        argNames: ["likedPlaylistId", "likedIds", "createdPlaylistIds"],
       );
 
   @override
@@ -3404,8 +3407,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlayerSnapshot dco_decode_player_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return PlayerSnapshot(
       state: dco_decode_player_state(arr[0]),
       positionMs: dco_decode_i_64(arr[1]),
@@ -3415,6 +3418,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       current: dco_decode_opt_box_autoadd_song_item(arr[5]),
       queue: dco_decode_list_song_item(arr[6]),
       queueIndex: dco_decode_opt_box_autoadd_i_32(arr[7]),
+      heartbeat: dco_decode_bool(arr[8]),
     );
   }
 
@@ -4376,6 +4380,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_current = sse_decode_opt_box_autoadd_song_item(deserializer);
     var var_queue = sse_decode_list_song_item(deserializer);
     var var_queueIndex = sse_decode_opt_box_autoadd_i_32(deserializer);
+    var var_heartbeat = sse_decode_bool(deserializer);
     return PlayerSnapshot(
       state: var_state,
       positionMs: var_positionMs,
@@ -4385,6 +4390,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       current: var_current,
       queue: var_queue,
       queueIndex: var_queueIndex,
+      heartbeat: var_heartbeat,
     );
   }
 
@@ -5310,6 +5316,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_song_item(self.current, serializer);
     sse_encode_list_song_item(self.queue, serializer);
     sse_encode_opt_box_autoadd_i_32(self.queueIndex, serializer);
+    sse_encode_bool(self.heartbeat, serializer);
   }
 
   @protected

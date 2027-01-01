@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 
 import 'src/rust/api/playback.dart' as pb;
 import 'src/rust/api/types.dart';
@@ -18,7 +21,66 @@ Future<void> initAndroidMedia() async {
       androidNotificationIcon: 'mipmap/ic_launcher',
     ),
   );
+  final session = await AudioSession.instance;
+  await session.configure(const AudioSessionConfiguration.music().copyWith(androidWillPauseWhenDucked: true));
   handler._bind();
+  _bindFocus(session);
+}
+
+/// 与 Android 音频焦点同步。短暂打断后仅恢复原曲，拔耳机和永久失焦保持暂停。
+void _bindFocus(AudioSession session) {
+  final app = AppState.I;
+  int? interrupted;
+  Timer? release;
+  var active = false;
+
+  /// 切歌间隙保留焦点，避免每首曲目都与系统重新协商。
+  Future<void> syncFocus() async {
+    release?.cancel();
+    if (app.isPlaying) {
+      interrupted = null;
+      if (active) return;
+      active = true;
+      if (!await session.setActive(true)) {
+        active = false;
+        if (app.isPlaying) {
+          await pb.pause();
+          app.notify('未取得音频焦点，请重新点击播放');
+        }
+      }
+    } else if (interrupted == null && active) {
+      release = Timer(const Duration(seconds: 2), () {
+        active = false;
+        session.setActive(false);
+      });
+    }
+  }
+
+  session.interruptionEventStream.listen((event) {
+    if (event.begin) {
+      if (event.type == AudioInterruptionType.unknown) {
+        interrupted = null;
+        active = false;
+        session.setActive(false);
+      } else if (app.isPlaying) {
+        interrupted = app.current.value?.id;
+      }
+      if (app.isPlaying) pb.pause();
+    } else {
+      final id = interrupted;
+      interrupted = null;
+      if (id != null && id == app.current.value?.id && app.playerState.value == PlayerState.paused) {
+        pb.resume();
+      }
+    }
+  });
+  session.becomingNoisyEventStream.listen((_) {
+    interrupted = null;
+    if (app.isPlaying || app.playerState.value == PlayerState.loading) pb.pause();
+    syncFocus();
+  });
+  app.playerState.addListener(syncFocus);
+  syncFocus();
 }
 
 class _RustAudioHandler extends BaseAudioHandler with SeekHandler {
@@ -26,7 +88,10 @@ class _RustAudioHandler extends BaseAudioHandler with SeekHandler {
     final app = AppState.I;
     void syncItem() {
       final s = app.current.value;
-      if (s == null) return;
+      if (s == null) {
+        mediaItem.add(null);
+        return;
+      }
       mediaItem.add(
         MediaItem(
           id: '${s.id}',
@@ -68,6 +133,7 @@ class _RustAudioHandler extends BaseAudioHandler with SeekHandler {
     }
 
     app.current.addListener(syncItem);
+    app.current.addListener(syncState);
     app.duration.addListener(syncItem);
     app.playerState.addListener(syncState);
     // 位置只在跳转后同步，平时系统按 speed 自行推算

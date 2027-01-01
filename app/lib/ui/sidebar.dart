@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show Int64List;
 
 import '../src/rust/api/library.dart' as lib;
 import '../src/rust/api/types.dart';
@@ -113,7 +112,7 @@ class _SidebarState extends State<Sidebar> {
                       route: liked == null ? 'liked' : 'playlist:${liked.id}',
                       page: liked == null ? null : () => PlaylistPage(id: liked.id),
                       onTap: liked == null ? () => showLoginDialog(context) : null,
-                      trailing: liked == null ? null : _HeartbeatButton(likedId: liked.id),
+                      trailing: liked == null ? null : const _HeartbeatButton(),
                     ),
                     NavItem(
                       icon: Icons.access_time_filled_rounded,
@@ -249,7 +248,7 @@ class NavItem extends StatelessWidget {
             onTap: () {
               if (onTap != null) return onTap!();
               Scaffold.maybeOf(context)?.closeDrawer();
-              Nav.root(route, page!());
+              Nav.push(route, page!());
             },
             builder: (_, h) => Container(
               height: 36,
@@ -293,25 +292,16 @@ class NavItem extends StatelessWidget {
 
 /// 心动模式：以红心歌曲为起点智能推荐
 class _HeartbeatButton extends StatelessWidget {
-  const _HeartbeatButton({required this.likedId});
-
-  final int likedId;
+  const _HeartbeatButton();
 
   @override
   Widget build(BuildContext context) {
     return Tooltip(
       message: '心动模式',
       child: Hover(
-        onTap: () async {
-          try {
-            await lib.heartbeatMode(
-              likedPlaylistId: likedId,
-              likedIds: Int64List.fromList(AppState.I.likedIds.value.toList()),
-            );
-            AppState.I.notify('已开启心动模式');
-          } catch (e) {
-            AppState.I.notify('心动模式开启失败：${friendlyError(e)}');
-          }
+        onTap: () {
+          Scaffold.maybeOf(context)?.closeDrawer();
+          AppState.I.startHeartbeat();
         },
         builder: (context, h) => Padding(
           padding: const EdgeInsets.all(6),
@@ -338,7 +328,7 @@ class PlaylistNavItem extends StatelessWidget {
         return Hover(
           onTap: () {
             Scaffold.maybeOf(context)?.closeDrawer();
-            Nav.root(route, PlaylistPage(id: item.id));
+            Nav.push(route, PlaylistPage(id: item.id));
           },
           builder: (_, h) => Container(
             height: 42,

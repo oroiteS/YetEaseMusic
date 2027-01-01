@@ -332,50 +332,49 @@ pub fn set_storage_settings(local_dirs: Vec<String>, download_dir: String) -> an
     Ok(())
 }
 
-/// 心动模式以红心曲目开场，最多再取两首的相似推荐，补充请求失败时仍可播放。
-pub async fn heartbeat_mode(liked_playlist_id: i64, liked_ids: Vec<i64>) -> anyhow::Result<()> {
+/// 结合常听歌曲、自建歌单和红心歌曲启动心动推荐。
+///
+/// # Arguments
+/// * `liked_playlist_id` - 红心歌单编号，尚未加载时为零。
+/// * `liked_ids` - 用来选择推荐种子的红心歌曲编号。
+/// * `created_playlist_ids` - 当前用户自建的非空歌单编号。
+///
+/// # Returns
+/// 请求完成后直接播放，用户已切歌时丢弃结果。
+///
+/// # Errors
+/// 无可用推荐或核心未初始化时返回错误。
+pub async fn heartbeat_mode(
+    liked_playlist_id: i64,
+    liked_ids: Vec<i64>,
+    created_playlist_ids: Vec<i64>,
+) -> anyhow::Result<()> {
     run(async move {
         let c = core()?;
         let generation = c.play_gen();
-        let current = c.current_song().map(|s| s.id);
-        let liked: Vec<_> = liked_ids.into_iter().map(|id| id as u64).collect();
-        let seeds =
-            c.with_history(|h, now| recommend::pick_heartbeat_seeds(current, &liked, h, 3, now));
-        let Some(&seed) = seeds.first() else {
-            anyhow::bail!("「我喜欢的音乐」还是空的");
-        };
-        let api = c.api();
-        let extra = |id: Option<u64>| async move {
-            match id {
-                Some(id) => {
-                    tokio::time::timeout(std::time::Duration::from_secs(4), api.similar_songs(id))
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .unwrap_or_default()
-                }
-                None => Vec::new(),
-            }
-        };
-        let ids = [seed];
-        let (detail, primary, second, third) = tokio::join!(
-            api.song_detail(&ids),
-            api.intelligence_list(seed, liked_playlist_id as u64),
-            extra(seeds.get(1).copied()),
-            extra(seeds.get(2).copied()),
-        );
+        let sources = c
+            .heartbeat_sources(
+                liked_playlist_id as u64,
+                liked_ids.into_iter().map(|id| id as u64).collect(),
+                created_playlist_ids
+                    .into_iter()
+                    .map(|id| id as u64)
+                    .collect(),
+            )
+            .await;
         if c.play_gen() != generation {
             return Ok(());
         }
-        let first = detail.unwrap_or_default().into_iter().next();
-        let batches = vec![primary.unwrap_or_default(), second, third];
-        let list =
-            c.with_history(|h, now| recommend::build_heartbeat_queue(first, batches, h, now));
+        let list = c.heartbeat_batch(&sources, false).await?;
+        if c.play_gen() != generation {
+            return Ok(());
+        }
         if list.is_empty() {
             anyhow::bail!("暂时无法获取心动推荐，请稍后再试");
         }
         remember(&list);
-        c.play_list_ordered_if_current(list, generation).await;
+        c.play_list_ordered_if_current(list, generation, Some(sources))
+            .await;
         Ok(())
     })
     .await

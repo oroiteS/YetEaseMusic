@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../src/rust/api/library.dart' as lib;
 import '../../src/rust/api/types.dart';
 import '../../state.dart';
 import '../../theme.dart';
+import '../heartbeat_icon.dart';
 import '../nav.dart';
 import '../widgets.dart';
 import 'playlist_page.dart';
@@ -31,7 +34,7 @@ class _FeaturedState extends State<_Featured> {
             sliver: SliverToBoxAdapter(
               child: ValueListenableBuilder(
                 valueListenable: AppState.I.account,
-                builder: (context, acc, _) => acc == null ? const SizedBox.shrink() : const _DailyCard(),
+                builder: (context, acc, _) => acc == null ? const SizedBox.shrink() : const _DailyView(),
               ),
             ),
           ),
@@ -69,28 +72,72 @@ class _SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) => Text(text, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600));
 }
 
+/// 首页日期与已打开的每日推荐页跨零点同步更新，后台恢复时也检查日期。
+class _DailyView extends StatefulWidget {
+  const _DailyView({this.detail = false});
+
+  final bool detail;
+
+  /// 为每个入口创建独立的日期监听。
+  @override
+  State<_DailyView> createState() => _DailyViewState();
+}
+
+class _DailyViewState extends State<_DailyView> {
+  Timer? _midnight;
+  late final AppLifecycleListener _lifecycle;
+  DateTime _day = DateUtils.dateOnly(DateTime.now());
+
+  /// 监听应用恢复，并在本地日期变化时更新界面。
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _updateDay);
+    _updateDay();
+  }
+
+  /// 按下一个本地零点设置定时器，兼容夏令时切换。
+  void _updateDay() {
+    final now = DateTime.now();
+    if (!DateUtils.isSameDay(_day, now)) setState(() => _day = DateUtils.dateOnly(now));
+    _midnight?.cancel();
+    _midnight = Timer(DateTime(now.year, now.month, now.day + 1).difference(now), _updateDay);
+  }
+
+  /// 移除已出栈页面的日期监听。
+  @override
+  void dispose() {
+    _midnight?.cancel();
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  /// 仅在日期变化时重建歌单，保留同一天的滚动和搜索状态。
+  @override
+  Widget build(BuildContext context) =>
+      widget.detail ? PlaylistPage.daily(key: ValueKey(_day)) : _DailyCard(day: _day.day);
+}
+
 /// 每日推荐入口
 class _DailyCard extends StatelessWidget {
-  const _DailyCard();
+  const _DailyCard({required this.day});
+
+  final int day;
 
   @override
   Widget build(BuildContext context) {
-    final day = DateTime.now().day;
     return LayoutBuilder(
       builder: (context, c) {
         final compact = c.maxWidth < 460;
         final badgeSize = compact ? 52.0 : 68.0;
         return Hover(
-          onTap: () => Nav.push('daily', const PlaylistPage.daily()),
+          onTap: () => Nav.push('daily', const _DailyView(detail: true)),
           builder: (context, h) => AnimatedScale(
             scale: h ? 1.005 : 1,
             duration: const Duration(milliseconds: 160),
             child: Container(
               constraints: BoxConstraints(minHeight: compact ? 88 : 112),
-              padding: EdgeInsets.symmetric(
-                horizontal: compact ? 18 : Tokens.pageGutter,
-                vertical: compact ? 14 : 18,
-              ),
+              padding: EdgeInsets.symmetric(horizontal: compact ? 18 : Tokens.pageGutter, vertical: compact ? 14 : 18),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(Tokens.radiusL),
                 gradient: const LinearGradient(
@@ -101,24 +148,21 @@ class _DailyCard extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Container(
-                    width: badgeSize,
-                    height: badgeSize,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(compact ? Tokens.radiusM : Tokens.radiusL),
-                    ),
-                    child: Text(
-                      '$day',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: compact ? 24 : 32,
-                        fontWeight: FontWeight.w700,
+                  if (c.maxWidth >= 340)
+                    Container(
+                      width: badgeSize,
+                      height: badgeSize,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(compact ? Tokens.radiusM : Tokens.radiusL),
+                      ),
+                      child: Text(
+                        '$day',
+                        style: TextStyle(color: Colors.white, fontSize: compact ? 24 : 32, fontWeight: FontWeight.w700),
                       ),
                     ),
-                  ),
-                  SizedBox(width: compact ? 14 : 24),
+                  if (c.maxWidth >= 340) SizedBox(width: compact ? 14 : 24),
                   Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -136,7 +180,7 @@ class _DailyCard extends StatelessWidget {
                         ),
                         SizedBox(height: compact ? 4 : 6),
                         Text(
-                          '根据你的音乐口味生成，每天 6:00 更新',
+                          '根据你的音乐口味，每天更新一次',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(color: Colors.white70, fontSize: compact ? 12 : 13, height: 1.35),
@@ -145,7 +189,21 @@ class _DailyCard extends StatelessWidget {
                     ),
                   ),
                   SizedBox(width: compact ? 10 : 16),
-                  Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: compact ? 36 : 42),
+                  ValueListenableBuilder(
+                    valueListenable: AppState.I.startingHeartbeat,
+                    builder: (context, busy, _) => FilledButton.icon(
+                      onPressed: busy ? null : AppState.I.startHeartbeat,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: Tokens.accent,
+                        padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 16),
+                      ),
+                      icon: busy
+                          ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const HeartbeatIcon(size: 18, color: Tokens.accent),
+                      label: Text(busy ? '加载中' : '心动模式'),
+                    ),
+                  ),
                 ],
               ),
             ),

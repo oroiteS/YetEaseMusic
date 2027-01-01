@@ -139,13 +139,15 @@ Future<void> setStorageSettings({
   downloadDir: downloadDir,
 );
 
-/// 心动模式：从「我喜欢」里挑一首作起点（当前歌曲是红心歌曲时优先用它），生成推荐序列并开始播放
+/// 结合常听歌曲、自建歌单和红心歌曲启动心动推荐。
 Future<void> heartbeatMode({
   required PlatformInt64 likedPlaylistId,
   required Int64List likedIds,
+  required Int64List createdPlaylistIds,
 }) => RustLib.instance.api.crateApiLibraryHeartbeatMode(
   likedPlaylistId: likedPlaylistId,
   likedIds: likedIds,
+  createdPlaylistIds: createdPlaylistIds,
 );
 
 /// 带磁盘缓存的图片下载，Dart 侧的 `RustImage` 用它取字节

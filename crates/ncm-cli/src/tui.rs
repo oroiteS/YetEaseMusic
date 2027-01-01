@@ -213,6 +213,14 @@ impl App {
             }
             Section::Queue => {
                 let q = self.core.queue();
+                if q.heartbeat || q.songs.is_empty() {
+                    self.content = Content::Message(if q.heartbeat {
+                        "心动模式 · 使用 n / p 切换歌曲".into()
+                    } else {
+                        "当前没有播放队列".into()
+                    });
+                    return;
+                }
                 self.content = Content::Songs {
                     title: "播放列表".into(),
                     songs: q.songs,
@@ -282,7 +290,7 @@ impl App {
             KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return false,
             KeyCode::Char('?') => self.show_help = true,
             KeyCode::Char('/') => self.searching = Some(String::new()),
-            KeyCode::Char(' ') => p.toggle(),
+            KeyCode::Char(' ') => self.core.toggle().await,
             KeyCode::Char('n') => self.core.next().await,
             KeyCode::Char('p') => self.core.prev().await,
             KeyCode::Char('l') => self.show_lyrics = !self.show_lyrics,
@@ -301,7 +309,8 @@ impl App {
                     PlayMode::Sequential => PlayMode::RepeatAll,
                     PlayMode::RepeatAll => PlayMode::RepeatOne,
                     PlayMode::RepeatOne => PlayMode::Shuffle,
-                    PlayMode::Shuffle => PlayMode::Sequential,
+                    PlayMode::Shuffle => PlayMode::Random,
+                    PlayMode::Random => PlayMode::Sequential,
                 };
                 self.core.update_settings(|s| s.play_mode = next);
                 self.notify(format!("播放模式：{}", mode_name(next)));
@@ -620,7 +629,8 @@ fn mode_name(m: PlayMode) -> &'static str {
         PlayMode::Sequential => "顺序播放",
         PlayMode::RepeatAll => "列表循环",
         PlayMode::RepeatOne => "单曲循环",
-        PlayMode::Shuffle => "随机播放",
+        PlayMode::Shuffle => "均衡随机",
+        PlayMode::Random => "完全随机",
     }
 }
 
